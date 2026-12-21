@@ -168,7 +168,7 @@ def execute(command, data, store):
         return cli.classify(data)
     if command == "protocol":
         name = types.discipline(data.get("discipline"))
-        definitions = json.loads((Path(__file__).resolve().parents[2] / "schema/plan.schema.json").read_text())["$defs"]
+        definitions = json.loads((Path(__file__).resolve().parents[2] / "schema/plan.schema.json").read_text(encoding="utf-8"))["$defs"]
         fields = {"TDD": "tdd", "EDD": "edd", "verify-only": "verify"}
         protocol = {"discipline": name, "evidence": definitions[fields[name]]}
         if name == "EDD":

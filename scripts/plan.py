@@ -75,4 +75,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # Windows pipes default to the ANSI code page, and PowerShell can prefix a BOM.
+    sys.stdin.reconfigure(encoding="utf-8-sig")
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

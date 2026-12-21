@@ -1,5 +1,4 @@
 """Store a project's canonical plans and their generated Markdown views."""
-import fcntl
 import hashlib
 import json
 import os
@@ -11,6 +10,8 @@ from errno import EACCES, EDQUOT, ENOSPC, EPERM, EROFS
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from qp import osfs
 
 KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\Z")
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}-[0-9a-f]{8}\Z")
@@ -53,50 +54,44 @@ def project_key():
 def directory(path, *, create=False, private=False):
     if create:
         path.mkdir(mode=0o700, exist_ok=True)
-    if path.is_symlink() or not path.is_dir():
+    if osfs.is_link(path) or not path.is_dir():
         raise OSError(f"Expected a real directory at {path}")
-    if private and (path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077):
+    if private and not osfs.owner_only(path):
         raise OSError(f"Expected an owner-only directory at {path}")
 
 
 def atomic_write(path, content):
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as file:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent, delete=False) as file:
         pending = Path(file.name)
         try:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
-            os.replace(pending, path)
-            sync_directory(path.parent)
+            # Windows cannot rename or delete an open file.
+            file.close()
+            osfs.replace(pending, path)
+            osfs.sync_directory(path.parent)
         finally:
+            file.close()
             pending.unlink(missing_ok=True)
-
-
-def sync_directory(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 @contextmanager
 def file_lock(path, *, write, wait=True):
-    flags = os.O_RDONLY | os.O_NOFOLLOW
-    if write:
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
-    fd = os.open(path, flags, 0o600)
+    fd = osfs.open_nofollow(path, os.O_RDWR | os.O_CREAT if write else os.O_RDONLY)
     try:
-        operation = fcntl.LOCK_EX if write else fcntl.LOCK_SH
-        fcntl.flock(fd, operation if wait else operation | fcntl.LOCK_NB)
-        yield
+        osfs.lock(fd, write=write, wait=wait)
+        try:
+            yield
+        finally:
+            osfs.unlock(fd)
     finally:
         os.close(fd)
 
 
 def read_model_deferrals(path, until):
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = osfs.open_read(path)
         with os.fdopen(fd, encoding="utf-8") as file:
             entries = json.load(file)
         result = {}
@@ -114,7 +109,7 @@ def read_model_deferrals(path, until):
 
 
 def canonical(path, key):
-    fd = os.open(path / "plan.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    fd = osfs.open_read(path / "plan.json")
     with os.fdopen(fd, encoding="utf-8") as file:
         try:
             plan = json.load(file)
@@ -214,7 +209,7 @@ class Store:
         self.home = Path.home().resolve()
         self.roots = {
             "persistent": (self.home / ".local", self.home / ".local/state", self.home / ".local/state/plans"),
-            "tmp-fallback": (Path(os.environ.get("TMPDIR") or "/tmp").resolve() / f"quantum-planning-{os.getuid()}",),
+            "tmp-fallback": (osfs.temp_root(),),
         }
 
     def ensure_root(self, storage, *, create):
@@ -264,7 +259,7 @@ class Store:
         entries, issues = [], []
         children = [path / key] if key else sorted(path.iterdir())
         for child in children:
-            if not KEY.fullmatch(child.name) or child.is_symlink() or not child.is_dir():
+            if not KEY.fullmatch(child.name) or osfs.is_link(child) or not child.is_dir():
                 continue
             try:
                 entries.append((child, canonical(child, child.name), storage))
@@ -323,7 +318,7 @@ class Store:
                 try:
                     (path / "plan.json").lstat()
                 except (FileNotFoundError, NotADirectoryError):
-                    if not path.is_symlink():
+                    if not osfs.is_link(path):
                         continue
                 except PermissionError as exc:
                     raise PlanError("storage_unavailable", STORAGE_HELP, storage=storage) from exc
@@ -352,7 +347,7 @@ class Store:
 
     def save(self, path, plan):
         atomic_write(path / "plan.json", json.dumps(plan, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
-        sync_directory(path.parent)
+        osfs.sync_directory(path.parent)
         render(path, plan)
 
     def gc(self, *, wait=False):
@@ -370,13 +365,13 @@ class Store:
                             if wait or project == self.key:
                                 skipped.extend(issue["message"] for issue in issues)
                             stale = [(child, plan["key"]) for child, plan, _ in entries if expired(plan)]
-                            if stale and not shutil.rmtree.avoids_symlink_attacks:
+                            if stale and not osfs.safe_rmtree_available():
                                 raise OSError("Safe recursive deletion is unavailable.")
                             for child, key in stale:
                                 shutil.rmtree(child)
                                 removed.append(key)
                             if stale:
-                                sync_directory(path)
+                                osfs.sync_directory(path)
                     except (FileNotFoundError, BlockingIOError):
                         continue
                     except OSError as exc:
