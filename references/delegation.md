@@ -47,6 +47,8 @@ To override, set any of the four tiers in `models.json`. Each tier has ordered `
 }
 ```
 
+A configured tier whose entries the supplied capabilities cannot launch (a provider the catalog does not list, a model it omits, an effort above what the parent allows, or every entry deferred or excluded) routes on that tier's default policy instead. The claim returns `model_policy: "defaults-fallback"` and a `model_policy_note` that names the tier, its configured routes, and the effort; `delegate` marks the role's `policy` and `policy_note` the same way. A launchable configured entry always wins, and the fallback never applies to an invalid map.
+
 An invalid map, or a tier no catalog model can run, makes `next` with `delegated: true` fail with `no_route` and claim nothing. The error returns `models_path` and a `template`: the default policy written out, fallbacks included, so saving it unchanged routes as the defaults do for a role that excludes no model. A `delegate` call with an invalid map falls back inline with the same fields. The `orchestrate` status reports the map as `models_json`: `valid`, `missing` (defaults apply), or `invalid`. Inline execution is always the fallback.
 
 Fallback entries use different provider instance IDs from the primary pool by default. Set `allow_shared_provider: true` on a tier to allow distinct models from the same provider in both pools. A configured effort is exact. The router skips that entry if the runtime cannot apply it. An empty or unavailable pool routes inline.

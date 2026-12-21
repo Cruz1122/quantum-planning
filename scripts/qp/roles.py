@@ -101,7 +101,9 @@ def validator_models(plan, scope):
 def resolve_roles(plan, data, task, scope, roles, role, store):
     """Resolve each role against the runtime catalog. Return (resolved, None) or (None, {"reason", ...}).
 
-    Tiers models.json names come from it; every other tier comes from default_tiers, and each role says which.
+    Tiers models.json names come from it; every other tier comes from default_tiers, and each role says which. A
+    configured tier with no launchable, undeferred entry in the catalog routes on the defaults too, as
+    defaults-fallback with a note, so a map written for another runtime never blocks delegation the catalog allows.
     """
     records, slots = plan["delegation_records"], plan["ultra_slots"]
     implemented = implementer_models(plan, scope)
@@ -122,9 +124,17 @@ def resolve_roles(plan, data, task, scope, roles, role, store):
         return None, {"reason": str(exc), **exc.details, "models_path": str(routing.models_path()),
                       "template": routing.models_template(catalog)}
 
+    fallbacks = {}
+
     def routed(tier, level, exclude):
-        pools = configured[tier] if tier in configured else routing.default_pools(catalog, level, exclude)
-        return routing.candidates(catalog, {tier: pools}, tier, level, exclude, native)
+        if tier in configured:
+            if models := routing.candidates(catalog, {tier: configured[tier]}, tier, level, exclude, native):
+                return models
+        pools = routing.default_pools(catalog, level, exclude)
+        models = routing.candidates(catalog, {tier: pools}, tier, level, exclude, native)
+        if tier in configured and models:
+            fallbacks[tier] = fallback_note(configured[tier], tier, level)
+        return models
 
     resolved = {}
     for name, use_ultra in roles.items():
@@ -156,7 +166,10 @@ def resolve_roles(plan, data, task, scope, roles, role, store):
             models = routed(tier, effort, exclude)
         resolved[name] = {"tier": tier, "effort": effort, "candidates": models, "ultra_eligible": eligible,
                           "delegation_fallback": ("inline" if not models and not (eligible and not role) else fallback),
-                          "policy": "models.json" if tier in configured else "defaults"}
+                          "policy": ("defaults-fallback" if tier in fallbacks else
+                                     "models.json" if tier in configured else "defaults")}
+        if tier in fallbacks:
+            resolved[name]["policy_note"] = fallbacks[tier]
         if role == name:
             records[f"{role_key}/resolved"] = resolved[name]
         if fallback or not models and not eligible:
@@ -165,6 +178,14 @@ def resolve_roles(plan, data, task, scope, roles, role, store):
                 "tier": tier,
             }
     return resolved, None
+
+
+def fallback_note(pools, tier, effort):
+    routes = [f"{entry['provider']}/{entry['model']}" + (f" at {entry['effort']}" if "effort" in entry else "")
+              for pool in ("primary", "fallback") for entry in pools.get(pool, [])]
+    return (f"models.json sets the {tier} tier, but none of its models ({', '.join(routes) or 'none'}) is launchable "
+            f"and undeferred at {effort} effort or below in the supplied capabilities, so the route uses defaults "
+            f"derived from capabilities. Point the {tier} tier at a model the catalog lists to use models.json again.")
 
 
 def unusable_routes(pool, data):
@@ -192,9 +213,14 @@ def claim_dispatch(plan, task, store):
     view = launches.dispatch_view(task, blocked_now(plan, task, store) if task["execution"].get("candidates") else set())
     if view["dispatch"]:
         view.update(worker=task["worker"], brief=brief.task_brief(plan, task, commands=True))
-        if policy := task["execution"].get("model_policy"):
+        policy = task["execution"].get("model_policy")
+        resolved = plan["delegation_records"].get(f"{task['id']}/implement/resolved", {})
+        if policy == "defaults" and resolved.get("policy") == "defaults-fallback":
+            # plan.json stores defaults-fallback as defaults; the claim's resolution record keeps the reason.
+            view.update(model_policy="defaults-fallback", model_policy_note=resolved["policy_note"])
+        elif policy:
             view["model_policy"] = policy
-        if policy == "defaults":
+        if policy == "defaults" and "model_policy_note" not in view:
             view["model_policy_note"] = ("models.json sets no policy for this tier, so the route uses defaults derived "
                                          "from capabilities: the best effort-compatible model first, then a fallback "
                                          "on another provider when one exists. Save a tier in models.json only to "
@@ -241,7 +267,8 @@ def claim_and_route(plan, data, *, store):
     if execution.get("mode") == "delegated" and changed:
         if sent:
             pool, policy = route_claim(plan, data, task, result, store)
-            execution.update(candidates=pool, unusable=[], model_policy=policy)
+            # The plan schema knows only models.json and defaults; claim_dispatch restores defaults-fallback.
+            execution.update(candidates=pool, unusable=[], model_policy="defaults" if policy == "defaults-fallback" else policy)
             launches.mint(plan, task, store.key, pool[0])
         else:
             # A launch without a route names no model to start, so a new delegated claim needs the runtime catalog.
