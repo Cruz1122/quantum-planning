@@ -72,6 +72,28 @@ def record_dependent_checks(plan, task, dependents):
 REVISE_ORIGIN = "revise"
 
 
+# The spec fields the requirements gate approves; changing any of them reopens it.
+REQUIREMENTS_VIEW = ("outcome", "current_behavior", "scope", "non_goals", "requirements", "acceptance")
+
+
+def requirements_view(plan):
+    """The spec as the requirements gate approves it: the snapshot kept at each approval of requirements."""
+    return {field: plan["spec"][field] for field in REQUIREMENTS_VIEW if plan["spec"].get(field) is not None}
+
+
+def requirements_changed_since_approval(plan):
+    """Whether the spec differs from the requirements the user last approved. A plan never approved has none."""
+    approved = plan.get("approved_requirements")
+    return approved is not None and requirements_view(plan) != approved
+
+
+def record_requirement_checks(plan):
+    """List every done task for a check while the requirements differ from the last approved ones, in any phase: its
+    evidence verified requirements the change replaced."""
+    if requirements_changed_since_approval(plan):
+        record_revised_checks(plan)
+
+
 def record_revised_checks(plan):
     """List every done task for a check after a revise changed approved requirements. The check names the revise as
     its origin: the change came from the spec, not from another task's drift."""

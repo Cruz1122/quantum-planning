@@ -15,7 +15,7 @@ from qp import views
 
 # The spec fields each approval covers, as the spec command's requirements and design sections show them. Changing an
 # approved field reopens its gate.
-REQUIREMENTS_VIEW = ("outcome", "current_behavior", "scope", "non_goals", "requirements", "acceptance")
+REQUIREMENTS_VIEW = drift_state.REQUIREMENTS_VIEW
 DESIGN_VIEW = ("design", "components", "assumptions", "risks", "verification", "rollback")
 
 

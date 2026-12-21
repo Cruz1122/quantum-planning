@@ -102,8 +102,9 @@ def resolve_roles(plan, data, task, scope, roles, role, store):
     """Resolve each role against the runtime catalog. Return (resolved, None) or (None, {"reason", ...}).
 
     Tiers models.json names come from it; every other tier comes from default_tiers, and each role says which. A
-    configured tier with no launchable, undeferred entry in the catalog routes on the defaults too, as
-    defaults-fallback with a note, so a map written for another runtime never blocks delegation the catalog allows.
+    configured tier with no launchable, undeferred entry in the catalog has no route, unless models.json sets
+    allow_catalog_fallback: then it routes on the defaults, as defaults-fallback with a note. A map that names its
+    providers so restricts them; the opt-in lets a map written for another runtime yield to the catalog.
     """
     records, slots = plan["delegation_records"], plan["ultra_slots"]
     implemented = implementer_models(plan, scope)
@@ -119,7 +120,7 @@ def resolve_roles(plan, data, task, scope, roles, role, store):
     except PlanError as exc:
         return None, {"reason": str(exc)}
     try:
-        configured = routing.model_config()
+        configured, allow_fallback = routing.model_settings()
     except PlanError as exc:
         return None, {"reason": str(exc), **exc.details, "models_path": str(routing.models_path()),
                       "template": routing.models_template(catalog)}
@@ -130,6 +131,8 @@ def resolve_roles(plan, data, task, scope, roles, role, store):
         if tier in configured:
             if models := routing.candidates(catalog, {tier: configured[tier]}, tier, level, exclude, native):
                 return models
+            if not allow_fallback:
+                return []
         pools = routing.default_pools(catalog, level, exclude)
         models = routing.candidates(catalog, {tier: pools}, tier, level, exclude, native)
         if tier in configured and models:
@@ -300,5 +303,10 @@ def unrouted(resolved, data, store):
                           "effort.", "models_path": str(path), "template": template}
     if not any(configured[tier].get(pool) for pool in ("primary", "fallback")):
         return {"reason": f"{path} has no models in the {tier} tier.", "models_path": str(path), "template": template}
-    return {"reason": f"No {tier} model in {path} is in the runtime catalog at a supported effort and undeferred.",
-            "models_path": str(path)}
+    reason = {"reason": f"No {tier} model in {path} is in the runtime catalog at a supported effort and undeferred.",
+              "models_path": str(path)}
+    if not routing.catalog_fallback_allowed():
+        reason["hint"] = (f'models.json keeps the {tier} tier to its own models. Point the tier at a model the catalog '
+                          'lists, or set "allow_catalog_fallback": true at the top level of models.json to route on '
+                          "defaults derived from capabilities when no configured model is launchable.")
+    return reason

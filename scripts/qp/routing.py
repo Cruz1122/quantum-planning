@@ -88,14 +88,25 @@ def models_state():
 
 
 def model_config():
+    return model_settings()[0]
+
+
+def catalog_fallback_allowed():
+    """Whether models.json opts into routing an unlaunchable configured tier on the catalog defaults."""
+    return model_settings()[1]
+
+
+def model_settings():
+    """The configured tiers and the allow_catalog_fallback opt-in, which defaults to false."""
     path = models_path()
     if not path.is_file():
-        return {}
+        return {}, False
     try:
         with path.open(encoding="utf-8") as file:
-            document = types.obj(json.load(file), "models.json", {"version", "tiers"})
+            document = types.obj(json.load(file), "models.json", {"version", "tiers", "allow_catalog_fallback"})
         # Version 1 is the only format, so an omitted version means it.
         require(document.get("version", 1) == 1, "models.json version must be 1.")
+        allow_fallback = types.flag(document, "allow_catalog_fallback")
         tiers = types.obj(document.get("tiers"), "tiers", TIERS)
         for tier, pools in tiers.items():
             types.obj(pools, tier, {"primary", "fallback", "allow_shared_provider"})
@@ -111,7 +122,7 @@ def model_config():
                     types.string(model.get("model"), "model")
             require(allow_shared_provider or not providers["primary"] & providers["fallback"],
                     f"Use a different fallback provider for {tier}.")
-        return tiers
+        return tiers, allow_fallback
     except (OSError, ValueError, PlanError, RecursionError) as exc:
         raise PlanError("model_config_error", f"Cannot load model map at {path}: {exc}",
                         **getattr(exc, "details", {})) from exc

@@ -33,6 +33,12 @@ def acknowledge(plan, data):
     require(data.keys() <= ACKNOWLEDGE_ONLY, "Send acknowledge alone, with reason.", field="acknowledge",
             fields=sorted(data.keys() - ACKNOWLEDGE_ONLY))
     reason = types.string(data.get("reason"), "reason")
+    require(not (plan["signals"]["hard"] and (plan["phase"] == "requirements"
+                                              or drift_state.requirements_changed_since_approval(plan))),
+            "Acknowledge a check once the user approves the changed requirements: a check confirms done work against "
+            "approved requirements.", "wrong_phase", field="acknowledge",
+            hint="Ask the user to approve the requirements (approve with phase requirements), then send this "
+                 "acknowledge again. A further revise before approval keeps every open check.")
     open_checks = plan.get("dependent_checks", {})
     ids = [types.string(item, f"acknowledge[{index}]", pattern=build.TASK_ID)
            for index, item in enumerate(types.items(data["acknowledge"], "acknowledge"))]
@@ -40,6 +46,11 @@ def acknowledge(plan, data):
     unknown = sorted(set(ids) - open_checks.keys())
     require(not unknown, "Acknowledge only tasks listed in dependent_checks.", "not_found", field="acknowledge",
             unknown=unknown, open=sorted(open_checks))
+    running = sorted({source for task_id in ids for source in open_checks[task_id]
+                      if source in plan["tasks"] and plan["tasks"][source]["status"] == "in_progress"})
+    require(not running, f"{', '.join(running)} is being redone: acknowledge the check once the new revision is done, "
+                         "since it confirms a change that does not exist yet.", "busy", field="acknowledge",
+            tasks=running, hint=f"Wait for {', '.join(running)} to complete, then send this acknowledge again.")
     for task_id in ids:
         open_checks.pop(task_id, None)
     if not open_checks:
@@ -122,8 +133,6 @@ def revise(plan, data):
         if changed & set(drift.REQUIREMENTS_VIEW) and plan["phase"] != "requirements":
             plan["spec"].pop("design", None)
             plan["phase"] = "requirements"
-            # Done work verified the requirements this revision replaced, so each done task waits for a check.
-            drift_state.record_revised_checks(plan)
         if "design" in patch:
             require(plan["phase"] in {"design", "tasks", "ready"},
                     "Approve requirements before proposing a design.", "wrong_phase")
@@ -146,6 +155,10 @@ def revise(plan, data):
         task.pop("reason", None)
         brief.reset_checklist(task)
     plan["spec"].update(patch)
+    if plan["signals"]["hard"]:
+        # Done work verified the approved requirements, so while the spec differs from them, in any phase, each done
+        # task waits for a check.
+        drift_state.record_requirement_checks(plan)
     if patch:
         # A spec revision is the change every open drift that owes one was waiting for.
         for task_id, change in list(plan["drifts"].items()):

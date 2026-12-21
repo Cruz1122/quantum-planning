@@ -11,7 +11,7 @@ from qp import types
 from qp import views
 
 # A red run that failed on one of these never reached an assertion, so it proves nothing about the behavior.
-SETUP_FAILURE = re.compile(r"\b(?:ImportError|ModuleNotFoundError|NotImplementedError|SyntaxError|NameError)\b")
+SETUP_FAILURE = re.compile(r"\b(?:ImportError|ModuleNotFoundError|NotImplementedError|SyntaxError|NameError|AttributeError)\b")
 
 
 def task_revision(task):
@@ -72,7 +72,10 @@ def evidence_for(discipline, data, *, reopened=False):
         if type(exit_code) is not int:
             types.kind_error(exit_code, f"{name}.exit_code", ["integer"])
         require(exit_code == 0 if passed else exit_code != 0,
-                "Provide the actual exit code for the specified outcome.", field=f"{name}.exit_code")
+                f"{name}.exit_code must be {'0: this run reports a pass' if passed else 'nonzero: this run reports a failure'}.",
+                field=f"{name}.exit_code",
+                hint="An exit code must match its reported outcome: 0 for a passing check, nonzero for a failing red. "
+                     "Send the exit code the run actually returned.")
         types.string(result.get("result"), f"{name}.result")
 
     try:

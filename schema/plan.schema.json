@@ -300,6 +300,13 @@
         "$ref": "#/$defs/finding"
       }
     },
+    "approved_requirements": {
+      "description": "The requirements view of the spec at the last approval of requirements. While the spec differs from it, every done task waits in dependent_checks and acknowledge is refused.",
+      "type": "object",
+      "propertyNames": {
+        "enum": ["outcome", "current_behavior", "scope", "non_goals", "requirements", "acceptance"]
+      }
+    },
     "dependent_checks": {
       "description": "Each task to check, with its origins: the drifted tasks, and revise when a revise of approved requirements listed it.",
       "type": "object",

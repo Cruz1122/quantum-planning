@@ -1,7 +1,9 @@
 """Read state stored by earlier CLI versions as the current shape. Every read-time data upgrade lives here.
 
-Each function runs on every read until a write saves the plan in the current shape. Once stored plans are migrated
-once, this module and its single call in dispatch can be deleted in one step.
+Each function runs on every read until a write saves the plan in the current shape. dispatch calls upgrade at its
+three reads of a stored plan: recovery (the error path), and in execute for resume (each listed plan) and for every
+command on a selected plan.
+Once stored plans are migrated once, this module and those three calls can be deleted in one step.
 """
 import hashlib
 
@@ -12,7 +14,27 @@ from qp.store import now
 
 def upgrade(plan, project):
     """Read state stored by an earlier version as the current shape; any write saves it that way."""
-    return upgrade_checks(upgrade_drifts(upgrade_launches(upgrade_policies(upgrade_claims(plan)), project)))
+    return upgrade_approvals(upgrade_checks(upgrade_drifts(upgrade_launches(upgrade_policies(upgrade_claims(plan)),
+                                                                            project))))
+
+
+def upgrade_approvals(plan):
+    """Give a gated plan stored before approvals kept a snapshot the requirements it last approved.
+
+    Past the requirements phase the spec still holds them. In the requirements phase a hard drift kept the
+    requirements and acceptance it reopened, which were the approved ones; without such a drift the snapshot is
+    unknown, and the next approval starts one.
+    """
+    if not plan["signals"]["hard"] or "approved_requirements" in plan or plan["phase"] == "exploration":
+        return plan
+    if plan["phase"] != "requirements":
+        plan["approved_requirements"] = drift_state.requirements_view(plan)
+        return plan
+    reopened = [change["requirements_at"] for change in plan["drifts"].values() if change.get("requirements_at")]
+    if reopened:
+        view = {**drift_state.requirements_view(plan), **reopened[0]}
+        plan["approved_requirements"] = {field: value for field, value in view.items() if value is not None}
+    return plan
 
 
 def upgrade_claims(plan):

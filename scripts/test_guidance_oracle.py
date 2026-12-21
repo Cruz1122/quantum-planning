@@ -414,11 +414,24 @@ class ErrorRecovery(GuidedState):
         claimed = self.step(self.step(created, "dispatch"), "dispatch")
         template = claimed["brief"]["commands"]["complete"]
         for failure in ("ImportError: cannot import name 'div'", "ModuleNotFoundError: No module named 'calc'",
-                        "NotImplementedError", "SyntaxError: invalid syntax", "NameError: name 'div' is not defined"):
+                        "NotImplementedError", "SyntaxError: invalid syntax", "NameError: name 'div' is not defined",
+                        "AttributeError: module 'calc' has no attribute 'div'"):
             evidence = {"test": "test_div", "command": "python3 -m unittest", "red": {"exit_code": 1, "result": failure},
                         "green": {"exit_code": 0, "result": "OK"}}
             error = self.refuse("invalid_evidence", "complete", **{**template, "evidence": evidence})
             self.assertIn("stub", error["hint"])
+
+    def test_an_exit_code_that_contradicts_its_outcome_names_the_expected_one(self):
+        created = self.send("init", **KEY, title="Exit", spec=SPEC, tasks=[task("T-001", "TDD")])
+        claimed = self.step(self.step(created, "dispatch"), "dispatch")
+        template = claimed["brief"]["commands"]["complete"]
+        for red, green, field in ((1, 2, "evidence.green.exit_code"), (-1, 1, "evidence.green.exit_code")):
+            evidence = {"test": "t", "command": "c", "red": {"exit_code": red, "result": "AssertionError: 1 != 2"},
+                        "green": {"exit_code": green, "result": "OK"}}
+            error = self.refuse("invalid_evidence", "complete", **{**template, "evidence": evidence})
+            self.assertEqual(error["field"], field, error)
+            self.assertIn("0 for a passing check", error["hint"], error)
+            self.assertIn("nonzero for a failing red", error["hint"], error)
 
     def test_a_worker_error_names_the_claims_own_steps(self):
         created = self.send("init", **KEY, title="Worker", spec=SPEC, tasks=[task("T-001", "TDD"), task("T-002")])

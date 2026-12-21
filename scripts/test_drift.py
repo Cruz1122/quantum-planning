@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from testkit import BASELINE, Filler, Lab, SCRIPTS, VERIFIED
+from testkit import BASELINE, Filler, Lab, SCRIPTS, VERIFIED, has_recovery
 from testkit import concurrent_load_tests as load_tests  # noqa: F401
 from test_guidance_oracle import GuidedState, KEY, LEAD, NEW_REQ, NEW_SPEC, NEW_TASK, SPEC, task
 
@@ -162,6 +162,70 @@ class DependentChecks(LabCase):
         self.assertNotIn("dependent_checks", self.plan())
         closed = self.lab.send("finalize", **LEAD, evidence=final)
         self.assertEqual(closed["next_action"], "complete")
+
+
+REDONE = {"commands": [{"command": "true", "result": "Checked again", "exit_code": 0}], "revision": 2}
+
+
+FINAL = {"commands": [{"command": "true", "result": "Accepted", "exit_code": 0}], "revision": 2}
+
+
+class ApprovedRequirementChecks(LabCase):
+    """review-r9 P1: done work is checked whenever the approved requirements change, whatever the phase."""
+
+    def test_a_revise_owed_by_a_hard_drift_lists_done_work_and_finalize_waits(self):
+        self.ready(task("T-001"), task("T-002"), task("T-003"))
+        self.assertTrue(self.complete(self.claim("T-002"), VERIFIED)["ok"])
+        self.drift("T-001", hard=["migration"])
+        self.assertEqual(self.plan()["phase"], "requirements")
+        revised = self.lab.send("revise", **KEY, spec=NEW_SPEC, reason="Owed requirements")
+        self.through_gates(revised)
+        self.assertEqual(self.plan().get("dependent_checks"), {"T-002": ["revise"]})
+        self.assertTrue(self.complete(self.claim("T-003"), VERIFIED)["ok"])
+        self.lab.send("approve", **KEY, phase="drift", task_id="T-001")
+        self.assertTrue(self.complete(self.claim("T-001", worker="w2"), REDONE)["ok"])
+        refused = self.lab.raw("finalize", **LEAD, evidence=FINAL)
+        self.assertEqual(refused["error"]["code"], "dependent_checks_open", refused)
+        self.lab.send("revise", **KEY, acknowledge=["T-002"], reason="T-002 holds under the new requirements")
+        self.assertEqual(self.lab.send("finalize", **LEAD, evidence=FINAL)["next_action"], "complete")
+        assert_schema_valid(self)
+
+    def test_acknowledge_waits_for_the_changed_requirements_to_be_approved(self):
+        self.ready(task("T-001"), task("T-002"))
+        self.assertTrue(self.complete(self.claim("T-001"), VERIFIED)["ok"])
+        self.lab.send("revise", **KEY, spec=NEW_SPEC, reason="R2")
+        self.assertEqual(self.plan()["dependent_checks"], {"T-001": ["revise"]})
+        early = self.lab.raw("revise", **KEY, acknowledge=["T-001"], reason="holds under R2")
+        self.assertEqual(early["error"]["code"], "wrong_phase", early)
+        self.assertEqual(early["error"]["field"], "acknowledge", early)
+        self.assertTrue(has_recovery(early["error"]), early)
+        revised = self.lab.send("revise", **KEY, spec=THIRD_SPEC, reason="R3 replaces R2")
+        self.through_gates(revised)
+        self.assertEqual(self.plan()["dependent_checks"], {"T-001": ["revise"]})
+        self.assertTrue(self.complete(self.claim("T-002"), VERIFIED)["ok"])
+        refused = self.lab.raw("finalize", **LEAD, evidence=VERIFIED)
+        self.assertEqual(refused["error"]["code"], "dependent_checks_open", refused)
+        assert_schema_valid(self)
+
+    def test_a_spec_drift_lists_done_work_once_its_requirements_are_approved(self):
+        self.ready(task("T-001"), task("T-002"))
+        self.assertTrue(self.complete(self.claim("T-002"), VERIFIED)["ok"])
+        drifted = self.drift("T-001", spec=NEW_SPEC, task=NEW_TASK)
+        self.through_gates(drifted)
+        self.assertIn("T-002", self.plan().get("dependent_checks", {}))
+
+    def test_acknowledge_waits_while_the_drifted_dependency_is_claimed(self):
+        self.ready(task("T-001"), task("T-002", depends=["T-001"]), task("T-003"), gated=False)
+        self.assertTrue(self.complete(self.claim("T-001"), VERIFIED)["ok"])
+        self.assertTrue(self.complete(self.claim("T-002"), VERIFIED)["ok"])
+        self.drift("T-001", task={"checklist": ["Verify again"]})
+        hold = self.claim("T-001", worker="w2")
+        early = self.lab.raw("revise", **KEY, acknowledge=["T-002"], reason="holds")
+        self.assertEqual(early["error"]["code"], "busy", early)
+        self.assertEqual(early["error"]["tasks"], ["T-001"], early)
+        self.assertTrue(has_recovery(early["error"]), early)
+        self.assertTrue(self.complete(hold, REDONE)["ok"])
+        self.assertTrue(self.lab.raw("revise", **KEY, acknowledge=["T-002"], reason="holds")["ok"])
 
 
 class DriftSnapshots(GuidedState):

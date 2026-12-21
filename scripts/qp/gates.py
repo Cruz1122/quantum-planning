@@ -117,6 +117,11 @@ def approve(plan, data):
         field = phase if phase == "design" else "requirements"
         require(plan["spec"].get(field) and (phase == "design" or plan["spec"].get("acceptance")),
                 "Provide the phase deliverables before requesting approval.", "wrong_phase")
+        if phase == "requirements":
+            # Done work verified the requirements approved before: a drift or revise that changed them, in any
+            # phase, leaves each done task to check against the ones approved now.
+            drift_state.record_requirement_checks(plan)
+            plan["approved_requirements"] = drift_state.requirements_view(plan)
         plan["phase"] = "design" if phase == "requirements" else ("ready" if plan["tasks"] else "tasks")
     build.audit(plan, "approve", phase if phase != "drift" else f"drift {data['task_id']}")
     return views.progress_result(plan), True

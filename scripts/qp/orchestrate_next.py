@@ -34,10 +34,14 @@ def next_request(plan, action):
     wave = plan["waves"][-1] if plan["waves"] and "decision" not in plan["waves"][-1] else None
     if action == "dispatch":
         claimed = [task for task in tasks if task["status"] == "in_progress"]
-        if not claim_owner:
-            # Execution starts by registering its one coordinator; with claims running, only their implicit owner can.
-            return request("orchestrate", action="start", coordinator=owner["id"] if owner and claimed else None)
+        if not owner:
+            # Execution starts by registering its one coordinator. An implicit inline one, which a claim registers,
+            # already accepts the next claim without a coordinator, so it needs no start.
+            return request("orchestrate", action="start", coordinator=None)
         task = claims.runnable_tasks(plan, claimed, parallel=True)[0]
+        if launches.ended_with_route(task) and not claim_owner:
+            # A delegated claim needs a registered coordinator; with claims running, only their implicit owner can.
+            return request("orchestrate", action="start", coordinator=owner["id"] if claimed else None)
         if launches.ended_with_route(task):
             # The attempt that ended still had a route, so the task is offered to a worker again. The coordinator
             # fills capabilities from this turn's orchestrator_capabilities; the CLI never guesses them.

@@ -6,6 +6,11 @@
     "tiers"
   ],
   "properties": {
+    "allow_catalog_fallback": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, a configured tier with no launchable, undeferred entry in the supplied capabilities routes on defaults derived from them, as defaults-fallback. When false or omitted, such a tier has no route and next fails with no_route."
+    },
     "version": {
       "const": 1,
       "default": 1

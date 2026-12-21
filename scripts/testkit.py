@@ -30,8 +30,9 @@ def _share_bytecode():
     prefix = tempfile.mkdtemp(prefix="qp-pycache-")
     atexit.register(shutil.rmtree, prefix, True)
     skip = r"/(test|tests|idlelib|tkinter|turtledemo|site-packages|dist-packages|ensurepip)/"
+    # The qp package holds most of the CLI's code since the split: leaving it out recompiled it on every call.
     subprocess.run([sys.executable, "-m", "compileall", "-q", "-j0", "-x", skip, sysconfig.get_paths()["stdlib"],
-                    *map(str, SCRIPTS.glob("plan*.py"))],
+                    *map(str, SCRIPTS.glob("plan*.py")), str(SCRIPTS / "qp")],
                    env=dict(os.environ, PYTHONPYCACHEPREFIX=prefix), stdout=subprocess.DEVNULL, check=False)
     os.environ["PYTHONPYCACHEPREFIX"] = prefix
 

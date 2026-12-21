@@ -819,6 +819,23 @@ class PlanCLI(unittest.TestCase):
         self.assertEqual(noted["finding"]["task_id"], "T-001")
         self.assertValidState()
 
+    def test_note_on_a_done_task_accepts_only_its_last_worker_or_the_coordinator(self):
+        """review-r9 note_done: any worker name was accepted, so a note could be attributed to another claim."""
+        self.init([task(files=["a.txt"]), task("T-002", files=["b.txt"])])
+        self.call("orchestrate", action="start", coordinator="lead")
+        self.claim(task_id="T-001", coordinator="lead")
+        self.finish("T-001", "parent")
+        finding = {"task_id": "T-001", "kind": "fact", "paths": ["a.txt"]}
+        for stranger in ("lead", "anyone", "w-T-002"):
+            refused = self.call("note", worker=stranger, text=f"From {stranger}", error="not_claimed", **finding)
+            self.assertIn("parent", refused["error"]["hint"], refused)
+            self.assertTrue(refused["error"].keys() & {"next_request", "stop"}, refused)
+        own = self.call("note", worker="parent", text="From the last worker", **finding)
+        self.assertEqual(own["finding"]["worker"], "parent")
+        lead = self.call("note", coordinator="lead", text="From the coordinator", **finding)
+        self.assertEqual(lead["finding"]["worker"], "lead")
+        self.assertValidState()
+
     def test_note_on_a_complete_plan_says_it_is_read_only_and_names_init(self):
         self.init([task(files=["a.txt"])])
         self.claim()
@@ -1442,10 +1459,10 @@ class PlanCLI(unittest.TestCase):
         self.assertEqual(self.call("orchestrate")["models_json"], "invalid")
         error = self.call("next", **request, error="no_route")["error"]
         self.assertIn("Cannot load model map", error["reason"])
-        self.assertEqual((error["fields"], error["allowed"]), (["fast"], ["tiers", "version"]))
+        self.assertEqual((error["fields"], error["allowed"]), (["fast"], ["allow_catalog_fallback", "tiers", "version"]))
         self.assertEqual(error["template"]["version"], 1)
         delegate = self.call("delegate", task_id="T-001", capabilities=REAL_CAPABILITIES)
-        self.assertEqual((delegate["delegation_fallback"], delegate["allowed"]), ("inline", ["tiers", "version"]))
+        self.assertEqual((delegate["delegation_fallback"], delegate["allowed"]), ("inline", ["allow_catalog_fallback", "tiers", "version"]))
         self.assertIn("template", delegate)
         models.write_text(json.dumps({"tiers": {"fast": {"primary": [sol]}}}))
         self.assertEqual(self.call("next", **request)["route"]["model"], sol["model"])
@@ -1708,6 +1725,9 @@ class PlanCLI(unittest.TestCase):
         # The drift reopened T-002 at revision 2; its evidence names that revision.
         self.step("complete", task_id="T-002", worker="w3", coordinator="lead", checked="all",
                   evidence={**VERIFIED, "revision": 2})
+        # T-001 was done before the drift's owed revise changed the approved requirements (review-r9 P1).
+        self.assertEqual(self.guide(), "check_dependents")
+        self.step("revise", acknowledge=["T-001"], reason="T-001 holds under the migration requirement")
         self.assertEqual(self.guide(), "finalize")
         self.follow(self.step("progress"))
         self.assertEqual(self.guide(), "complete")
@@ -1755,6 +1775,22 @@ class PlanCLI(unittest.TestCase):
         self.assertTrue(noted["created"])
         # The claim's worker registered as the implicit coordinator, as a claim does now, and finishes its work.
         self.finish("T-001", "old")
+
+    def test_resume_and_orchestrate_agree_on_an_implicit_inline_coordinator(self):
+        """dogfood-r9: with an implicit coordinator the next claim needs no orchestrate start, and without one
+        nothing reports a coordinator."""
+        self.init([task("T-001"), task("T-002")])
+        fresh = [self.call("resume")["plans"][0], self.call("orchestrate"), self.call("progress")]
+        self.assertEqual({entry["next_request"]["request"].get("action") for entry in fresh}, {"start"}, fresh)
+        self.assertNotIn("coordinator", fresh[0])
+        self.assertIsNone(fresh[1]["coordinator"])
+        self.claim("w1", task_id="T-001")
+        views = [self.call("resume")["plans"][0], self.call("orchestrate"), self.call("progress")]
+        for view in views:
+            self.assertEqual((view["next_action"], view["next_request"]["command"]), ("dispatch", "next"), view)
+            self.assertEqual(view["next_request"]["request"]["task_id"], "T-002", view)
+            self.assertNotIn("coordinator", view["next_request"]["request"], view)
+        self.assertEqual(self.guide(), "dispatch")
 
     def test_guided_actions_are_documented(self):
         # The next_action table rows and the recovery bullets name every action the CLI can return.
@@ -2416,8 +2452,9 @@ class PlanCLI(unittest.TestCase):
         self.call("wave-open", hypothesis="H", criterion="C")
         self.call("wave-close", decision="keep", evidence="Seen")
         converged = self.call("converge", evidence="Known", tasks=[task()])
-        self.assertEqual((converged["next_action"], converged["next_request"]["request"]["action"]),
-                         ("dispatch", "start"))
+        # The waves registered an implicit inline coordinator, so dispatch claims without a start (dogfood-r9).
+        self.assertEqual((converged["next_action"], converged["next_request"]["command"]), ("dispatch", "next"))
+        self.assertNotIn("coordinator", converged["next_request"]["request"])
         execute = doc_text("references/execute.md")
         self.assertIn("required before execution only", execute)
         self.assertIn("ODD exploration needs no registration", execute)

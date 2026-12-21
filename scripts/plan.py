@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """JSON interface for Quantum Planning. Input is one object on stdin or --json."""
-import argparse
 import json
 import sys
 
@@ -18,9 +17,28 @@ field_kinds = boundary.field_kinds
 json_kind = boundary.json_kind
 
 
-class Parser(argparse.ArgumentParser):
-    def error(self, message):
-        raise PlanError("invalid_request", message)
+class Arguments:
+    def __init__(self, command, payload=None, help=False):
+        self.command, self.payload, self.help = command, payload, help
+
+
+def parse_args(argv):
+    """Read COMMAND [--json OBJECT]. The canonical forms skip argparse, whose import and help formatter cost about
+    20 ms a call; any other form, an option or flag included, goes through argparse with the same refusals."""
+    if len(argv) in (1, 3) and not argv[0].startswith("-") \
+            and (len(argv) == 1 or argv[1] == "--json" and not argv[2].startswith("-")):
+        return Arguments(argv[0], argv[2] if len(argv) == 3 else None)
+    import argparse
+
+    class Parser(argparse.ArgumentParser):
+        def error(self, message):
+            raise PlanError("invalid_request", message)
+
+    parser = Parser(description=__doc__, add_help=False)
+    parser.add_argument("command", nargs="?")
+    parser.add_argument("--json", dest="payload")
+    parser.add_argument("-h", "--help", action="store_true")
+    return parser.parse_args(argv)
 
 
 def reject_constant(value):
@@ -28,12 +46,8 @@ def reject_constant(value):
 
 
 def main():
-    parser = Parser(description=__doc__, add_help=False)
-    parser.add_argument("command", nargs="?")
-    parser.add_argument("--json", dest="payload")
-    parser.add_argument("-h", "--help", action="store_true")
     try:
-        args = parser.parse_args()
+        args = parse_args(sys.argv[1:])
         if not args.command or args.help:
             result = cli.command_catalog()
         else:

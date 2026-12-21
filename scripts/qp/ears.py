@@ -1,3 +1,4 @@
+import functools
 import re
 
 from qp.store import FINDING_KINDS, KEY, PlanError, now, require
@@ -19,7 +20,14 @@ EARS_PATTERN = (
     rf"(?!{EARS_KEYWORD}\s)(?={EARS_INSIDE}*?\b(?!{EARS_MARKER}\b){EARS_LETTER})\S{EARS_INSIDE}*?"
     rf"{EARS_SHALL}{EARS_RESPONSE}(?:{EARS_SHALL}{EARS_RESPONSE})*"
 )
-EARS = re.compile(EARS_PATTERN)
+
+
+@functools.cache
+def ears_regex():
+    """The compiled EARS pattern. Compiling it takes about 20 ms, so only a command that judges a requirement pays."""
+    return re.compile(EARS_PATTERN)
+
+
 EARS_HINT = ("Use one pattern: a subject with a letter, then shall and a concrete response of at least two words. "
              "A placeholder such as TODO, TBD, FIXME, ___ or <response> counts as no word; quote a marker the "
              'requirement is about, such as "TODO".')
@@ -38,7 +46,7 @@ SPEC_LIST = {"scope", "non_goals", "components", "assumptions", "risks", "requir
 
 def ears(value, name="requirements[]"):
     text = types.string(value, name, single_line=True)
-    require(EARS.fullmatch(text), "EARS requirement does not match an accepted pattern.", field=name, value=text,
+    require(ears_regex().fullmatch(text), "EARS requirement does not match an accepted pattern.", field=name, value=text,
             patterns=EARS_PATTERNS, hint=EARS_HINT)
     return text
 

@@ -50,6 +50,15 @@ def note(plan, data):
         # A finding about finished work still informs later briefs while the plan is open.
         task = claims.get_task(plan, data)
         worker = types.string(data.get("worker"), "worker", single_line=True)
+        # Only the worker that finished the task speaks for it as a worker; the coordinator sends coordinator.
+        if worker != task.get("worker"):
+            owner = plan.get("orchestration", {}).get("id")
+            senders = ([f'worker "{task["worker"]}" if you finished {task["id"]}'] if task.get("worker") else []) + \
+                      ([f'coordinator "{owner}" in place of worker'] if owner else [])
+            raise PlanError("not_claimed", f"{task['id']} is done: only its last worker records a finding on it as a "
+                            "worker.", status="done", worker=worker,
+                            hint=(f"Send {', or '.join(senders)}. " if senders else "")
+                                 + "Another worker records its finding on the task it claimed.")
     else:
         task = claims.running_task(plan, data)
         worker = task["worker"]

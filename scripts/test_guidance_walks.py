@@ -18,7 +18,7 @@ Folded in from the fourth review's expanded follower:
 - Phase walks with delegated workers now inject the stopped worker's drift, as the fourth review's did.
 - await_event must say how to wait. The cancel walk ages its first tracked launch, so the coordinator reaches the
   run through recover_overdue and cancel-requested instead of a wait-time reclaim.
-- QP_WALK_SEEDS=full runs the fourth review's 21 seeds; the default two keep the suite fast.
+- QP_WALK_SEEDS=full runs the fourth review's 21 seeds, seed 7 included; the default seed keeps the suite fast.
 Round six:
 - Every response a walk receives, refusals included, goes through testkit.oracle once per walk case and response
   signature (its next_action and the steps it emits): each emitted step must run from a copy of that state.
@@ -44,8 +44,9 @@ SPEC = {"outcome": "Save changes", "requirements": [REQ], "acceptance": ["Given 
 VERIFIED = {"commands": [{"command": "true", "result": "Verified", "exit_code": 0}]}
 BASELINE = {"dataset": "fixture set", "graders": "accuracy", "baseline": .4, "threshold": .8, "runs": 2}
 FULL_SEEDS = (0, 1, 2, 3, 4, 5, 7, 9, 11, 13, 17, 19, 23, 29, 31, 37, 41, 42, 43, 47, 53)
-# Seeds 1 and 7 plan two and three tasks and draw all three disciplines between them.
-SEEDS = FULL_SEEDS if os.environ.get("QP_WALK_SEEDS") == "full" else (1, 7)
+# Seed 7 alone plans three tasks and draws all three disciplines. Full mode adds the two-task plans seed 1 drew,
+# and every other shape; the verify command runs it, so the default suite stays within its time budget.
+SEEDS = FULL_SEEDS if os.environ.get("QP_WALK_SEEDS") == "full" else (7,)
 ZERO = ("zero-config", "zero-failover", "zero-chain", "zero-phase", "zero-edd-note", "zero-tracked",
         "zero-edd-post-failover")
 CASES = ("odd-ready", "odd-wave", "odd-escalate", "gated", "delegated", "edd", "dependency-chain", "phase-inline",
