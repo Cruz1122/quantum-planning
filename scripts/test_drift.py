@@ -27,13 +27,6 @@ def assert_schema_valid(test):
     jsonschema.Draft202012Validator(schema).validate(json.loads(test.lab.plan_path.read_text()))
 
 
-def legacy_drift(state, task_id, hard, revised):
-    """Rewrite a drift into the shape stored before drifts carried their change: {reason, hard, revised}."""
-    state["drifts"][task_id] = {"reason": "Old drift", "hard": hard, "revised": revised}
-    state["tasks"][task_id].update(status="blocked", reason="Old drift")
-    return state
-
-
 RED = {"test": "t", "command": "true", "red": {"exit_code": 1, "result": "AssertionError: 1 != 2"},
        "green": {"exit_code": 0, "result": "OK"}}
 
@@ -245,39 +238,6 @@ class DriftSnapshots(GuidedState):
         self.assertEqual(self.follow(r)["next_action"], "complete")
         self.assertEqual(self.plan()["spec"]["requirements"], [THIRD_REQ])
 
-    def legacy_walk(self, revised):
-        self.gated_ready(task("T-001"))
-        state = legacy_drift(self.plan(), "T-001", ["migration"], revised)
-        state["signals"]["hard"] = ["migration", "requested-spec"]
-        if not revised:
-            # The earlier CLI promoted the plan on a hard drift: requirements again, without a design.
-            state["phase"] = "requirements"
-            state["spec"].pop("design")
-        self.lab.plan_path.write_text(json.dumps(state))
-        status = self.send("progress", **KEY)
-        self.assertEqual(status["next_action"], "propose_requirements", status)
-        self.refuse("wrong_phase", "approve", **KEY, phase="requirements")
-        self.assertEqual(self.follow(status)["next_action"], "complete")
-        self.assertNotEqual(self.plan()["spec"]["requirements"], SPEC["requirements"])
-
-    def test_a_legacy_unrevised_hard_drift_must_change_its_requirements(self):
-        self.legacy_walk(revised=False)
-
-    def test_a_legacy_revised_hard_drift_must_change_its_requirements(self):
-        self.legacy_walk(revised=True)
-
-    def test_a_legacy_drift_on_a_gated_plan_still_needs_its_own_approval(self):
-        self.gated_ready(task("T-001"), task("T-002"))
-        state = legacy_drift(legacy_drift(self.plan(), "T-001", [], False), "T-002", [], False)
-        self.lab.plan_path.write_text(json.dumps(state))
-        r = self.send("revise", **KEY, task_id="T-001", spec={"design": "Update the design for T-001"},
-                      reason="Design changed")
-        # A revision naming T-001 must not release T-002 without the approval a gated plan needs.
-        self.assertEqual({tid: entry["status"] for tid, entry in self.plan()["tasks"].items()},
-                         {"T-001": "blocked", "T-002": "blocked"})
-        self.assertEqual(sorted(self.plan()["drifts"]), ["T-001", "T-002"])
-        self.assertEqual(self.follow(r)["next_action"], "complete")
-
     def test_replacing_a_tasks_requirements_on_a_gated_plan_goes_through_drift(self):
         self.gated_ready(task("T-001"))
         error = self.refuse("invalid_request", "revise", **KEY, replace_tasks=[task("T-001", requirements=[NEW_REQ])],
@@ -467,48 +427,6 @@ class Dependents(LabCase):
 
 class StoredDriftUpgrade(LabCase):
     """P2-9: a done task drifted by the round-6 CLI reads as reopened, so its pre-drift evidence is stale."""
-
-    def test_a_drift_stored_without_a_revision_marker_migrates_on_read(self):
-        self.ready(task("T-001"), task("T-009"), gated=False)
-        self.assertTrue(self.complete(self.claim(worker="w1"), STALE)["ok"])
-        state = self.plan()
-        # What the round-6 CLI left after the drift and its approval: no marker, the worker retired, a drift logged.
-        entry = state["tasks"]["T-001"]
-        for field in ("evidence", "worker", "execution", "preserved"):
-            entry.pop(field, None)
-        entry.update(status="pending", retired_workers=["w1"])
-        state["log"].append({"at": state["updated_at"], "action": "drift", "reason": "T-001 Checklist changed"})
-        self.lab.plan_path.write_text(json.dumps(state))
-        hold = self.claim(worker="w3")
-        self.assertEqual(hold["brief"]["reopened"]["revision"], 2)
-        self.assertEqual(self.complete(hold, STALE)["error"]["code"], "stale_evidence")
-
-
-class StoredApprovalUpgrade(LabCase):
-    """review-r9 P1 on plans stored before approved_requirements: the snapshot is recovered on read."""
-
-    def forget_snapshot(self):
-        state = self.plan()
-        state.pop("approved_requirements")
-        self.lab.plan_path.write_text(json.dumps(state))
-
-    def test_a_ready_plan_stored_without_a_snapshot_still_lists_done_work(self):
-        self.ready(task("T-001"), task("T-002"))
-        self.assertTrue(self.complete(self.claim("T-001"), VERIFIED)["ok"])
-        self.forget_snapshot()
-        self.lab.send("revise", **KEY, spec=NEW_SPEC, reason="Changed requirements")
-        self.assertEqual(self.plan()["dependent_checks"], {"T-001": ["revise"]})
-        assert_schema_valid(self)
-
-    def test_a_plan_stored_in_the_requirements_phase_keeps_the_snapshot_its_hard_drift_found(self):
-        self.ready(task("T-001"), task("T-002"))
-        self.assertTrue(self.complete(self.claim("T-002"), VERIFIED)["ok"])
-        self.drift("T-001", hard=["migration"])
-        self.forget_snapshot()
-        self.through_gates(self.lab.send("revise", **KEY, spec=NEW_SPEC, reason="Owed requirements"))
-        self.assertEqual(self.plan()["dependent_checks"], {"T-002": ["revise"]})
-        assert_schema_valid(self)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,8 +38,7 @@ HISTORY = ("retired_workers", "launches")
 FOREIGN = {"track": "stale_launch", "fail": "stale_launch", "complete": "stale_brief", "supersede": "stale_launch",
            "retire": "stale_launch", "record": "stale_launch", "work": "stale_brief"}
 # Every request that can name a claim's launch, keyed by (command, variant), with the event that judges it and when
-# it must send launch_id: "always", "delegated" (whenever the task holds a delegated claim; a legacy claim's ID is
-# implied), or "optional" (judged only when sent). The variant is the request's action, or status for task-status.
+# it must send launch_id: "always", "delegated" (whenever the task holds a delegated claim), or "optional" (judged only when sent). The variant is the request's action, or status for task-status.
 # Each row's handler calls named(); test_launch_scope proves every row refuses a stale launch before any write and
 # that every handler which moves a launch or a claim's execution is a row here or in UNSCOPED.
 SCOPED = {
@@ -171,14 +170,11 @@ def head(task):
 def named(plan, task, request, data, **guards):
     """The one validator for a request that can name a launch (a SCOPED row). Return judge's (launch, target).
 
-    A launch_id that is sent is always judged. One that is omitted is implied for a legacy claim, required where the
-    row says so, and otherwise leaves the request unscoped: (None, None).
+    A launch_id that is sent is always judged. One that is omitted is required where the row says so, and otherwise leaves the request unscoped: (None, None).
     """
     event, need = SCOPED[request]
     delegated = task.get("execution", {}).get("mode") == "delegated"
     launch_id = data.get("launch_id")
-    if launch_id is None and delegated:
-        launch_id = implied_id(task)
     if launch_id is None:
         require(need == "optional" or need == "delegated" and not delegated, "Missing required field(s): launch_id.",
                 missing=["launch_id"], hint="Send the launch_id the brief or the claim was issued with.")
@@ -279,12 +275,6 @@ def request_cancel(task, run_id):
         return False
     live["cancel_requested_at"] = now().isoformat()
     return True
-
-
-def implied_id(task):
-    """The launch a completion without launch_id names: only a legacy claim's, whose worker's brief named none."""
-    latest = (attempt(task) or [None])[-1]
-    return latest["id"] if latest and latest.get("legacy") and latest["status"] in {"pending", "tracked", "done"} else None
 
 
 def run_of(task):

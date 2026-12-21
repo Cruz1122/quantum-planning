@@ -256,17 +256,13 @@ def wrong_target(lab, action, command, request):
     approvable drift), not from the request builder that emitted the step.
     """
     import json
-    from qp import claims, drift_state, launches, migrate
+    from qp import claims, drift_state, launches
     if lab.plan_path is None or not lab.plan_path.exists():
         return None
     state = json.loads(lab.plan_path.read_text())
     if request.get("key") != state["key"]:
         return None
     tasks = state["tasks"]
-    if any("launches" not in entry and any(field in entry.get("execution", {}) for field in migrate.LEGACY_FIELDS)
-           for entry in tasks.values()):
-        # Claims stored before the launch ledger get their launch IDs when the CLI reads them, not on disk.
-        return None
     task_id = request.get("task_id")
     task = tasks.get(task_id) if isinstance(task_id, str) else None
     try:

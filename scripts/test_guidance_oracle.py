@@ -456,16 +456,6 @@ class ErrorRecovery(GuidedState):
         error = self.refuse("invalid_request", "revise", **KEY, task_id="T-001", reason="Late", drift={"text": "x"})
         self.assertEqual(error["commands"]["drift"]["worker"], claimed["worker"], error)
 
-    def test_a_legacy_drift_record_reads_in_the_current_shape(self):
-        self.gated_ready(task("T-001"))
-        document = self.plan()
-        document["tasks"]["T-001"].update(status="blocked", reason="Old drift")
-        document["drifts"] = {"T-001": {"reason": "Old drift", "hard": [], "revised": False}}
-        self.lab.plan_path.write_text(json.dumps(document))
-        status = self.send("progress", **KEY)
-        self.assertEqual(status["next_request"]["command"], "drift", status)
-        self.assertEqual(self.follow(status)["next_action"], "complete")
-
     def test_init_on_an_expired_key_names_gc(self):
         created = self.send("init", **KEY, title="Old", spec={"outcome": "Old"})
         document = self.plan()

@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 from qp.launches import EVENTS, STATUSES, TRANSITIONS, apply, claim_view, judge, mint
-from qp.migrate import upgrade_checks, upgrade_policies, upgrade_launches as upgrade
 from qp.store import PlanError
 from testkit import concurrent_load_tests as load_tests
 
@@ -132,62 +131,18 @@ class LaunchTable(unittest.TestCase):
         for value in ids:
             self.assertRegex(value, r"\A(alpha-11111111|beta-22222222)-sample-T-001-a2-l[23]-[0-9a-f]{16}\Z")
 
-    def test_legacy_ids_map_into_the_ledger_without_sharing_a_launch(self):
-        legacy = {"key": "sample", "tasks": {
-            "T-001": {"id": "T-001", "status": "done", "worker": "same", "execution": {
-                "mode": "delegated", "claimed_at": "2026-12-20T00:00:00+00:00", "launches": 1, "run_id": "old"}},
-            "T-002": {"id": "T-002", "status": "in_progress", "worker": "same", "execution": {
-                "mode": "delegated", "claimed_at": "2026-12-20T00:00:00+00:00", "launches": 1}},
-            "T-003": {"id": "T-003", "status": "in_progress", "worker": "solo", "execution": {
-                "mode": "delegated", "claimed_at": "2026-12-20T00:00:00+00:00", "launches": 2,
-                "route": {"provider": "q", "model": "m2", "effort": "low", "native_option": None,
-                          "candidates": [{**Q, "effort": "low", "pool": "fallback"}]}}},
-        }}
-        first, second = upgrade(copy.deepcopy(legacy), "proj-0123abcd"), upgrade(copy.deepcopy(legacy), "proj-0123abcd")
-        self.assertEqual(first, second, "the mapping must not change between reads")
-        ids = {tid: claim_view(task).get("launch_id") for tid, task in first["tasks"].items()}
-        # A derived ID no other task shares keeps keying the launch the old CLI issued.
-        self.assertEqual(ids["T-003"], "solo-l2")
-        self.assertRegex(ids["T-002"], r"\Aproj-0123abcd-sample-T-002-a1-l1-[0-9a-f]{16}\Z")
-        self.assertEqual(first["tasks"]["T-001"]["launches"][0]["status"], "done")
-        self.assertEqual(first["tasks"]["T-003"]["launches"][0]["candidate"]["model"], "m2")
-        self.assertNotIn("launches", first["tasks"]["T-003"]["execution"])
-        # T-001's finished run cannot be attached to T-002.
-        self.assertEqual(outcome({**first, "tasks": {"T-001": first["tasks"]["T-002"], "T-009": first["tasks"]["T-001"]}},
-                                 "track", launch_id=ids["T-002"], run_id="old", worker="same"), "run_mismatch")
-        self.assertRegex(first["tasks"]["T-001"]["launches"][0]["id"], r"\Aproj-0123abcd-sample-T-001-a1-l1-[0-9a-f]{16}\Z")
-
-
 if __name__ == "__main__":
     unittest.main()
 
 
-class StoredShapes(unittest.TestCase):
-    def test_a_fallback_claim_stored_as_defaults_reads_as_defaults_fallback(self):
-        plan = {"tasks": {"T-001": {"id": "T-001", "execution": {"mode": "delegated", "model_policy": "defaults"}},
-                          "T-002": {"id": "T-002", "execution": {"mode": "delegated", "model_policy": "defaults"}}},
-                "delegation_records": {"T-001/implement/resolved": {"policy": "defaults-fallback", "policy_note": "n"},
-                                       "T-002/implement/resolved": {"policy": "defaults"}}}
-        upgrade_policies(plan)
-        self.assertEqual([plan["tasks"][tid]["execution"]["model_policy"] for tid in ("T-001", "T-002")],
-                         ["defaults-fallback", "defaults"])
-
-    def test_a_check_that_named_its_own_task_names_the_revise(self):
-        plan = {"dependent_checks": {"T-001": ["T-001"], "T-002": ["T-001", "T-002"], "T-003": ["T-001"]}}
-        upgrade_checks(plan)
-        self.assertEqual(plan["dependent_checks"],
-                         {"T-001": ["revise"], "T-002": ["T-001", "revise"], "T-003": ["T-001"]})
-
-
 class LedgerOwnership(unittest.TestCase):
     def test_only_launches_reads_or_writes_launch_records(self):
-        """Every other module goes through qp.launches, so the table above is the whole lifecycle. qp.migrate builds
-        the ledger of a claim stored before it existed, the one other writer, and goes when that upgrade goes."""
+        """Every other module goes through qp.launches, so the table above is the whole lifecycle."""
         # Keys only a launch record or the task's ledger holds; request fields such as failure are excluded.
-        owned = {"launches", "legacy", "deferred_until_unix", "retired_at", "done_at"}
+        owned = {"launches", "deferred_until_unix", "retired_at", "done_at"}
         scripts = Path(__file__).parent
         for path in [scripts / "plan.py", *sorted((scripts / "qp").glob("*.py"))]:
-            if path.name in {"launches.py", "migrate.py"}:
+            if path.name == "launches.py":
                 continue
             for node in ast.walk(ast.parse(path.read_text(), str(path))):
                 key = None

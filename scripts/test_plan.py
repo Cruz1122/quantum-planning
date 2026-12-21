@@ -364,21 +364,6 @@ class PlanCLI(unittest.TestCase):
                   reason="Stopped cleanly", stopped=True)
         self.assertFalse(self.claim("third", coordinator="lead")["task"]["checklist"][0]["checked"])
 
-    def test_takeover_can_release_a_claim_stored_without_execution(self):
-        plan = self.init([task(), task("T-002", depends=["T-001"])])
-        self.claim("old-worker")
-        self.call("check", task_id="T-001", worker="old-worker", item_id="C-1")
-        path = Path(plan["path"]) / "plan.json"
-        state = json.loads(path.read_text())
-        del state["tasks"]["T-001"]["execution"]
-        path.write_text(json.dumps(state))
-        self.call("orchestrate", action="takeover", coordinator="lead", previous="old-worker",
-                  stopped=True, reason="The old process terminated")
-        self.assertEqual(self.call("orchestrate")["next_action"], "reconcile_takeover")
-        self.call("orchestrate", action="requeue", coordinator="lead", task_id="T-001",
-                  worker="old-worker", stopped=True, reason="The old process stopped")
-        self.assertFalse(self.claim("new-worker", coordinator="lead")["task"]["checklist"][0]["checked"])
-
     def test_overdue_worker_remains_actionable_during_drift_approval(self):
         plan = self.init([task(), task("T-002")])
         self.call("orchestrate", action="start", coordinator="lead")
@@ -762,19 +747,6 @@ class PlanCLI(unittest.TestCase):
         self.init([task()])
         refused = self.call("orchestrate", bounded_wait=True, error="invalid_request")
         self.assertEqual(refused["error"]["fields"], ["bounded_wait"], refused)
-
-    def test_a_claim_stored_without_execution_reads_as_an_inline_claim(self):
-        plan = self.init([task(), task("T-002", depends=["T-001"])])
-        self.claim("old-worker")
-        path = Path(plan["path"]) / "plan.json"
-        state = json.loads(path.read_text())
-        del state["tasks"]["T-001"]["execution"]
-        path.write_text(json.dumps(state))
-        status = self.call("orchestrate")
-        self.assertEqual(status["active"][0]["mode"], "inline", status)
-        self.call("check", task_id="T-001", item_id="C-1", worker="old-worker")
-        self.finish("T-001", "old-worker")
-        self.assertValidState()
 
     def test_init_writes_the_schema_version(self):
         plan = self.init([task()])
@@ -1762,20 +1734,6 @@ class PlanCLI(unittest.TestCase):
                   worker=retry["worker"], run_id="run-2")
         self.assertEqual(self.guide("orchestrate"), "cancellation_pending")
 
-    def test_a_claim_stored_without_execution_or_coordinator_resumes_inline(self):
-        path = Path(self.init([task("T-001"), task("T-002", depends=["T-001"])])["path"]) / "plan.json"
-        document = json.loads(path.read_text())
-        document["tasks"]["T-001"].update(status="in_progress", worker="old")
-        document.pop("orchestration", None)
-        path.write_text(json.dumps(document))
-        status = self.call("orchestrate")
-        self.assertEqual((status["next_action"], status["next_request"]["request"]["worker"]), ("resume_inline", "old"))
-        self.assertGuidanceAccepted(status)
-        noted = self.call("note", task_id="T-001", worker="old", kind="fact", paths=["T-001.txt"], text="Old claim")
-        self.assertTrue(noted["created"])
-        # The claim's worker registered as the implicit coordinator, as a claim does now, and finishes its work.
-        self.finish("T-001", "old")
-
     def test_resume_and_orchestrate_agree_on_an_implicit_inline_coordinator(self):
         """dogfood-r9: with an implicit coordinator the next claim needs no orchestrate start, and without one
         nothing reports a coordinator."""
@@ -2106,25 +2064,6 @@ class PlanCLI(unittest.TestCase):
         self.call("delegate", action="record", task_id="T-001", role="validate", actual={**p, "effort": "high"},
                   error="not_resolved")
         self.call("delegate", action="record", task_id="T-001", role="validate", actual={**q, "effort": "high"})
-
-    def test_claim_launched_before_launch_ids_were_stored_keeps_its_derived_id(self):
-        path = Path(self.init([task()])["path"]) / "plan.json"
-        self.call("orchestrate", action="start", coordinator="lead")
-        claim = self.call("next", task_id="T-001", delegated=True, coordinator="lead")
-        document = json.loads(path.read_text())
-        # The shape stored before launch records: a launch count on the claim and no ID.
-        document["tasks"]["T-001"].pop("launches")
-        document["tasks"]["T-001"]["execution"]["launches"] = 1
-        path.write_text(json.dumps(document))
-        legacy = f"{claim['worker']}-l1"
-        self.assertEqual(self.call("orchestrate")["active"][0]["launch_id"], legacy)
-        self.assertEqual(self.call("next", task_id="T-001", delegated=True, coordinator="lead")["launch_id"], legacy)
-        self.track({**claim, "launch_id": legacy}, "run-1")
-        # Its worker's brief named no launch, so its completion needs none, and an exact resend changes nothing.
-        complete = {key: value for key, value in claim["brief"]["commands"]["complete"].items() if key != "launch_id"}
-        self.assertEqual(self.call("complete", **fill(complete, integration="Merged"))["status"], "done")
-        self.assertEqual(self.call("complete", **fill(complete, integration="Merged"))["status"], "done")
-        self.assertValidState()
 
     def test_untracked_replay_moves_off_a_disabled_or_deferred_route(self):
         self.models({"fast": {"primary": [{"provider": "p", "model": "m1"}, {"provider": "q", "model": "m2"}],

@@ -8,7 +8,7 @@ Adaptations from that script:
 - Its soft counters (drift guidance before reconcile, exhausted claim dispatching a peer) are hard failures.
 - A worker keeps the brief from the latest response that issued its launch, a launch-failed fallback included.
 - The edd-note walk follows the commands the note offers instead of assuming complete.
-- New walks: stale brief complete, late launch-failed after requeue, disabled-provider replay, legacy IDs,
+- New walks: stale brief complete, late launch-failed after requeue, disabled-provider replay,
   zero-config delegation.
 Folded in from the fourth review's expanded follower:
 - Its zero-config walks (failover, chain, phase, EDD note, parallel tracking, EDD recovery after a stale brief)
@@ -51,9 +51,9 @@ ZERO = ("zero-config", "zero-failover", "zero-chain", "zero-phase", "zero-edd-no
         "zero-edd-post-failover")
 CASES = ("odd-ready", "odd-wave", "odd-escalate", "gated", "delegated", "edd", "dependency-chain", "phase-inline",
          "phase-delegated", "exhausted-with-peer", "cancel-reclaim", "edd-note", "stale-brief-complete",
-         "late-failure-after-requeue", "disabled-provider-replay", "legacy-ids", *ZERO)
+         "late-failure-after-requeue", "disabled-provider-replay", *ZERO)
 DELEGATED = {"delegated", "phase-delegated", "exhausted-with-peer", "cancel-reclaim", "stale-brief-complete",
-             "late-failure-after-requeue", "disabled-provider-replay", "legacy-ids", *ZERO}
+             "late-failure-after-requeue", "disabled-provider-replay", *ZERO}
 FAILOVER = {"exhausted-with-peer", "delegated", "zero-failover", "zero-edd-post-failover"}
 EDD_ONLY = {"edd-note", "zero-edd-note", "zero-edd-post-failover"}
 
@@ -124,27 +124,6 @@ def check(condition, *detail):
         raise AssertionError(detail)
 
 
-def legacy_shape(lab, plan_path, task_ids):
-    """Rewrite claims into the shape stored before launch records: an integer count and a derived ID."""
-    document = json.loads(plan_path.read_text())
-    for tid in task_ids:
-        entry = document["tasks"][tid]
-        launches = [launch for launch in entry.pop("launches", []) if launch["worker"] == entry["worker"]]
-        execution = entry["execution"]
-        candidates = execution.pop("candidates", None)
-        execution.pop("unusable", None)
-        current = launches[-1]
-        execution["launches"] = len(launches)
-        if candidates is not None:
-            execution["route"] = {**{key: current["candidate"].get(key) for key in ("provider", "model", "effort")},
-                                  "native_option": current["candidate"].get("native_option"),
-                                  "candidates": candidates}
-        for field in ("run_id", "deadline_at"):
-            if field in current:
-                execution[field] = current[field]
-    plan_path.write_text(json.dumps(document))
-
-
 def walk(name, seed, root):
     rand = random.Random(seed)
     lab = Lab(root / f"{name}-{seed}")
@@ -164,13 +143,12 @@ def walk(name, seed, root):
         routines[0]["discipline"] = "EDD"
         if name in EDD_ONLY:
             routines = routines[:1]
-    if name in {"phase-inline", "phase-delegated", "exhausted-with-peer", "cancel-reclaim", "legacy-ids",
-                "zero-tracked"}:
+    if name in {"phase-inline", "phase-delegated", "exhausted-with-peer", "cancel-reclaim", "zero-tracked"}:
         for routine in routines:
             routine["discipline"] = "verify-only"
-    if name in {"phase-inline", "phase-delegated", "legacy-ids"}:
+    if name in {"phase-inline", "phase-delegated"}:
         routines = routines[:2]
-    if name in {"dependency-chain", "legacy-ids", "zero-chain"}:
+    if name in {"dependency-chain", "zero-chain"}:
         for i, routine in enumerate(routines[1:]):
             routine["depends"] = [routines[i]["id"]]
     delegated = name in DELEGATED
@@ -227,8 +205,6 @@ def walk(name, seed, root):
                                               available("too-high", "m0", values=["ultra"]),
                                               *rand.sample(CAP["providers"], k=len(CAP["providers"]))]}
             req.update(delegated=True, capabilities=capabilities)
-            if name == "legacy-ids":
-                req["worker"] = "same"
         r = c(command, **req)
         if command == "next" and "brief" in r:
             task_id = r["task"]["id"]
@@ -325,19 +301,6 @@ def walk(name, seed, root):
                 else:
                     workers.pop(task_id)
                 r = failed
-            elif r.get("dispatch") and name == "legacy-ids" and task_id == "T-002" and not injected:
-                injected = True
-                first = json.loads(plan_path.read_text())["tasks"]["T-001"]
-                legacy_shape(lab, plan_path, ["T-001", "T-002"])
-                # A worker launched before launch IDs existed holds a brief that names none.
-                workers["T-002"]["complete"].pop("launch_id")
-                status = c("orchestrate")
-                ids = {entry["id"]: entry.get("launch_id") for entry in status["active"]}
-                check(ids["T-002"] != "same-l1", "a legacy ID shared by two tasks must not key a native launch", ids)
-                # T-001's finished run cannot be attached to T-002, whatever their legacy IDs derive to.
-                refuse("run_mismatch", "orchestrate", action="track", coordinator="lead", task_id="T-002",
-                           worker="same", launch_id=ids["T-002"], run_id=first["launches"][0]["run_id"])
-                r = status
         if command == "prepare-edd":
             workers[req["task_id"]] = r["commands"]
             if delegated and r["next_request"] is None:
