@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from qp.launches import EVENTS, STATUSES, TRANSITIONS, apply, claim_view, judge, mint
-from qp.migrate import upgrade_launches as upgrade
+from qp.migrate import upgrade_checks, upgrade_policies, upgrade_launches as upgrade
 from qp.store import PlanError
 from testkit import concurrent_load_tests as load_tests
 
@@ -160,6 +160,23 @@ class LaunchTable(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoredShapes(unittest.TestCase):
+    def test_a_fallback_claim_stored_as_defaults_reads_as_defaults_fallback(self):
+        plan = {"tasks": {"T-001": {"id": "T-001", "execution": {"mode": "delegated", "model_policy": "defaults"}},
+                          "T-002": {"id": "T-002", "execution": {"mode": "delegated", "model_policy": "defaults"}}},
+                "delegation_records": {"T-001/implement/resolved": {"policy": "defaults-fallback", "policy_note": "n"},
+                                       "T-002/implement/resolved": {"policy": "defaults"}}}
+        upgrade_policies(plan)
+        self.assertEqual([plan["tasks"][tid]["execution"]["model_policy"] for tid in ("T-001", "T-002")],
+                         ["defaults-fallback", "defaults"])
+
+    def test_a_check_that_named_its_own_task_names_the_revise(self):
+        plan = {"dependent_checks": {"T-001": ["T-001"], "T-002": ["T-001", "T-002"], "T-003": ["T-001"]}}
+        upgrade_checks(plan)
+        self.assertEqual(plan["dependent_checks"],
+                         {"T-001": ["revise"], "T-002": ["T-001", "revise"], "T-003": ["T-001"]})
 
 
 class LedgerOwnership(unittest.TestCase):

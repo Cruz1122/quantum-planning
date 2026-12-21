@@ -217,8 +217,9 @@ def claim_dispatch(plan, task, store):
         resolved = plan["delegation_records"].get(f"{task['id']}/implement/resolved", {})
         if policy:
             view["model_policy"] = policy
-        if policy == "defaults-fallback":
-            # The claim's resolution record keeps why no configured route was launchable.
+        if policy == "defaults-fallback" and "policy_note" in resolved:
+            # The claim's resolution record keeps why no configured route was launchable, until a later delegate
+            # preview of the same role replaces it.
             view["model_policy_note"] = resolved["policy_note"]
         if policy == "defaults" and "model_policy_note" not in view:
             view["model_policy_note"] = ("models.json sets no policy for this tier, so the route uses defaults derived "

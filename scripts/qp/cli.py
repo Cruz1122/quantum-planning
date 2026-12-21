@@ -1,7 +1,6 @@
 import re
 from datetime import datetime, timedelta
 
-from qp import launches
 from qp.store import PlanError, now, require
 
 from qp import boundary
