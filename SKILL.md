@@ -142,7 +142,7 @@ A list you send in `spec`, such as `spec.requirements`, replaces the whole store
 | `delegate` | none | `action: "launch-failed"` with the failed `launch_id` defers a model and returns the next `route` |
 | `task-status` | `status`, `task_id`, `worker` | Block or release a claim with `reason` |
 | `revise` | none | Change spec or tasks. `patch_tasks` sets `context` or `verify` |
-| `finalize` | `evidence` | Close only a gated SDD plan, after acceptance and when `next_action` is `finalize`: send its `next_request`, `"evidence": {"commands": [{"command": "…", "exit_code": 0, "result": "…"}]}`, plus the evidence `revision` it carries after a drift |
+| `finalize` | `evidence` | Close only a gated SDD plan, after acceptance and when `next_action` is `finalize`: send its `next_request`, `"evidence": {"commands": [{"command": "…", "exit_code": 0, "result": "…"}], "revision": 2}`. After a drift, put the evidence `revision` inside `evidence`, as shown, not at the top level |
 | `approve` | `phase` | Record explicit user approval |
 | `commands` | none | Every command with its fields |
 
