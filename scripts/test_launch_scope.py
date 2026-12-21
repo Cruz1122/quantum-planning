@@ -145,16 +145,29 @@ class ScopedRequests(unittest.TestCase):
 
 def module_graph():
     """Top-level functions of the plan scripts by (module, name), with every known function each one references."""
+    paths = sorted(SCRIPTS.glob("plan*.py")) + sorted((SCRIPTS / "qp").glob("*.py"))
+    reexports = {}
+    for path in paths:
+        if path.name != "plan_domain.py":
+            continue
+        for node in ast.parse(path.read_text(), str(path)).body:
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("qp."):
+                for alias in node.names:
+                    reexports[alias.asname or alias.name] = (node.module, alias.name)
     functions, references = {}, {}
-    for path in sorted(SCRIPTS.glob("plan*.py")):
+    for path in paths:
         tree = ast.parse(path.read_text(), str(path))
-        module = path.stem
+        module = "qp." + path.stem if path.parent.name == "qp" else path.stem
         aliases, imported = {}, {}
         for node in tree.body:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     aliases[alias.asname or alias.name] = alias.name
             elif isinstance(node, ast.ImportFrom):
+                if node.module == "qp":
+                    for alias in node.names:
+                        aliases[alias.asname or alias.name] = "qp." + alias.name
+                    continue
                 for alias in node.names:
                     imported[alias.asname or alias.name] = (node.module, alias.name)
             elif isinstance(node, ast.FunctionDef):
@@ -173,6 +186,8 @@ def module_graph():
                 elif isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name) and child.value.id in aliases:
                     found.add((aliases[child.value.id], child.attr))
             references[(owner, name)] = found
+    for owner, found in references.items():
+        references[owner] = {reexports.get(ref, ref) if ref[0] == "plan_domain" else ref for ref in found}
     return functions, references
 
 
@@ -267,7 +282,7 @@ class ScopeIsStructural(unittest.TestCase):
     def test_every_handler_that_moves_a_launch_or_execution_is_classified(self):
         writers = self.writers()
         self.assertLessEqual(KNOWN_WRITERS, writers, "the detector must see the ledger's own writers")
-        self.assertIn(("plan_domain", "next_task"), writers, "the detector must see a claim's execution being set")
+        self.assertIn(("qp.claims", "next_task"), writers, "the detector must see a claim's execution being set")
         for request, function in plan.HANDLERS.items():
             touched = self.reach(self.handler_key(function)) & writers
             with self.subTest(request=request):
