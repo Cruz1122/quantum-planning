@@ -425,7 +425,8 @@ class ErrorRecovery(GuidedState):
         created = self.send("init", **KEY, title="Exit", spec=SPEC, tasks=[task("T-001", "TDD")])
         claimed = self.step(self.step(created, "dispatch"), "dispatch")
         template = claimed["brief"]["commands"]["complete"]
-        for red, green, field in ((1, 2, "evidence.green.exit_code"), (-1, 1, "evidence.green.exit_code")):
+        for red, green, field in ((1, 2, "evidence.green.exit_code"), (-1, 1, "evidence.green.exit_code"),
+                                  (0, 0, "evidence.red.exit_code")):
             evidence = {"test": "t", "command": "c", "red": {"exit_code": red, "result": "AssertionError: 1 != 2"},
                         "green": {"exit_code": green, "result": "OK"}}
             error = self.refuse("invalid_evidence", "complete", **{**template, "evidence": evidence})

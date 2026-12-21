@@ -484,5 +484,31 @@ class StoredDriftUpgrade(LabCase):
         self.assertEqual(self.complete(hold, STALE)["error"]["code"], "stale_evidence")
 
 
+class StoredApprovalUpgrade(LabCase):
+    """review-r9 P1 on plans stored before approved_requirements: the snapshot is recovered on read."""
+
+    def forget_snapshot(self):
+        state = self.plan()
+        state.pop("approved_requirements")
+        self.lab.plan_path.write_text(json.dumps(state))
+
+    def test_a_ready_plan_stored_without_a_snapshot_still_lists_done_work(self):
+        self.ready(task("T-001"), task("T-002"))
+        self.assertTrue(self.complete(self.claim("T-001"), VERIFIED)["ok"])
+        self.forget_snapshot()
+        self.lab.send("revise", **KEY, spec=NEW_SPEC, reason="Changed requirements")
+        self.assertEqual(self.plan()["dependent_checks"], {"T-001": ["revise"]})
+        assert_schema_valid(self)
+
+    def test_a_plan_stored_in_the_requirements_phase_keeps_the_snapshot_its_hard_drift_found(self):
+        self.ready(task("T-001"), task("T-002"))
+        self.assertTrue(self.complete(self.claim("T-002"), VERIFIED)["ok"])
+        self.drift("T-001", hard=["migration"])
+        self.forget_snapshot()
+        self.through_gates(self.lab.send("revise", **KEY, spec=NEW_SPEC, reason="Owed requirements"))
+        self.assertEqual(self.plan()["dependent_checks"], {"T-002": ["revise"]})
+        assert_schema_valid(self)
+
+
 if __name__ == "__main__":
     unittest.main()

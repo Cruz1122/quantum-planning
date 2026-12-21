@@ -1,6 +1,6 @@
 # Organic Driven Development
 
-Start with an outcome and acceptance check. Exploration needs no coordinator: register one with `orchestrate` `start` when `converge` names it, before the first claim. If the next steps are already known, include executable tasks in `init`. When the next step depends on what you learn, start without tasks and run a wave.
+Start with an outcome and acceptance check. Exploration needs no coordinator: each wave step registers an implicit inline one, so `converge` names the first `next` claim directly. Register an explicit coordinator with `orchestrate` `start` only to delegate. If the next steps are already known, include executable tasks in `init`. When the next step depends on what you learn, start without tasks and run a wave.
 
 1. Use `wave-open` with a `hypothesis` and an observable `criterion` that can confirm or rule it out.
 2. Reserve each probe with `wave-probe` and `probe` before running it, then record its result with `wave-probe` with `probe_id` and `evidence`. `probe` is one line of text naming the check, such as `"Run the parser on the saved fixture"`; `probe_id` is the number the reservation returned. Use disposable probes to gather evidence and record interrupted probes with the observed failure.

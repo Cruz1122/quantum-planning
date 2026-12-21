@@ -100,12 +100,14 @@ def evidence_for(discipline, data, *, reopened=False):
                 red = value.get("red")
                 if isinstance(red, dict) and red.get("exit_code") == 0 and type(red["exit_code"]) is int:
                     raise PlanError("invalid_evidence", "A red run needs a nonzero exit code from a failing "
-                                    "assertion; exit_code 0 means the test passed.",
-                                    hint=("If the new test already passes on the unchanged code because it meets the "
-                                          "reopened requirement, send already_met {exit_code: 0, result, reason} in "
-                                          "place of red." if reopened else
-                                          "Run the new test against the original implementation first and record "
-                                          "the run in which it fails an assertion."))
+                                    "assertion; exit_code 0 means the test passed.", field="evidence.red.exit_code",
+                                    hint="An exit code must match its reported outcome: 0 for a passing check, "
+                                         "nonzero for a failing red. " + (
+                                             "If the new test already passes on the unchanged code because it meets "
+                                             "the reopened requirement, send already_met {exit_code: 0, result, "
+                                             "reason} in place of red." if reopened else
+                                             "Run the new test against the original implementation first and record "
+                                             "the run in which it fails an assertion."))
                 exit_result(red, False, "evidence.red")
             exit_result(value.get("green"), True, "evidence.green")
             if "red" in value and (setup := SETUP_FAILURE.search(value["red"]["result"])):
