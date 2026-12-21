@@ -1,6 +1,6 @@
 import re
 
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 from qp import claim_steps
 from qp import claims

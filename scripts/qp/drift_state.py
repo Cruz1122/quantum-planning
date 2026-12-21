@@ -29,54 +29,6 @@ def unrevised(plan, section):
     return [task_id for task_id, change in plan["drifts"].items() if section in owed(plan, change)]
 
 
-def upgrade_drifts(plan):
-    """Read a drift stored before drifts carried their change in the current rule.
-
-    A gated plan approves every drift, as drift does now. A hard drift on a gated plan owes requirements that differ
-    from a snapshot; the record kept none, so the requirements read now are the snapshot, and the plan returns to
-    requirements without its design, as a fresh hard drift does. Whether the old record called itself revised does
-    not matter: the old CLI accepted the unchanged requirements as that revision.
-    """
-    for change in plan["drifts"].values():
-        if "revised" not in change:
-            continue
-        revised = change.pop("revised")
-        change.update(gated=bool(plan["signals"]["hard"]), unrevised=[] if revised else ["change"])
-        if change["gated"] and change["hard"]:
-            change.update(unrevised=["requirements"], requirements_at=requirements_at(plan))
-            if plan["phase"] in {"design", "tasks", "ready", "validation"}:
-                plan["phase"] = "requirements"
-                plan["spec"].pop("design", None)
-    return upgrade_markers(plan)
-
-
-# The gotcha labels record_reason gives a claim that ended without a drift (requeue, block, release).
-NON_DRIFT_ENDS = ("Requeued ", "Blocked: ", "Released: ")
-
-
-def upgrade_markers(plan):
-    """Give a task drifted before drifts left a revision marker on it the marker it would carry now.
-
-    The round-6 CLI logged each drift but left nothing on the task, so its pre-drift evidence would complete it again.
-    The revision is 1 plus the task's logged drifts. A drift that ended a claim left a retired worker that no requeue,
-    block or release finding explains; such a task was claimed or done, and reads as reopened. Any other one was
-    pending and reads as revised, so it records a red run.
-    """
-    for task in plan["tasks"].values():
-        if "reopened" in task or "revised" in task:
-            continue
-        drifts = sum(entry["action"] == "drift" and entry["reason"].startswith(task["id"] + " ")
-                     for entry in plan["log"])
-        if not drifts:
-            continue
-        explained = sum(finding["task_id"] == task["id"] and finding["text"].startswith(NON_DRIFT_ENDS)
-                        for finding in plan.get("findings", []))
-        reason = "A drift recorded before this task carried its revision."
-        marker = "reopened" if len(task.get("retired_workers", [])) > explained else "revised"
-        task[marker] = {"revision": 1 + drifts, "reason": reason}
-    return plan
-
-
 def drifted(task):
     """A drift changed the task: reopened once it was done before, revised otherwise."""
     return "reopened" in task or "revised" in task
@@ -84,17 +36,23 @@ def drifted(task):
 
 def mark_drift(task, reason, was_done, discarded, baseline=None):
     """Raise the task's revision. A task done before, or already reopened, reads as reopened and keeps a digest of
-    each evidence body and EDD baseline a drift discarded; any other reads as revised and must record a red run."""
+    each evidence body and EDD baseline a drift discarded; any other reads as revised, keeps a digest of each EDD
+    baseline a drift discarded, and must record a red run."""
     revision = evidence.task_revision(task) + 1
     if was_done or "reopened" in task:
-        digests = list(task.get("reopened", {}).get("discarded", []))
+        digests = list(task.get("reopened", task.get("revised", {})).get("discarded", []))
         for body in (discarded, baseline):
             if body is not None:
                 digests.append(evidence.evidence_digest(body))
         task.pop("revised", None)
         task["reopened"] = {"revision": revision, "reason": reason, **({"discarded": digests} if digests else {})}
     else:
-        task["revised"] = {"revision": revision, "reason": reason}
+        # A claimed task that was never done has no evidence to discard, but an EDD baseline measured before the drift
+        # is refused the same way.
+        digests = list(task.get("revised", {}).get("discarded", []))
+        if baseline is not None:
+            digests.append(evidence.evidence_digest(baseline))
+        task["revised"] = {"revision": revision, "reason": reason, **({"discarded": digests} if digests else {})}
 
 
 def record_dependent_checks(plan, task, dependents):
@@ -110,13 +68,17 @@ def record_dependent_checks(plan, task, dependents):
     return started
 
 
+# The source a dependent check names when a revise of approved requirements, not a task's drift, listed it.
+REVISE_ORIGIN = "revise"
+
+
 def record_revised_checks(plan):
-    """List every done task for a check after a revise changed approved requirements. Such a check names the task
-    itself as its source: the change came from the spec, not from another task's drift."""
+    """List every done task for a check after a revise changed approved requirements. The check names the revise as
+    its origin: the change came from the spec, not from another task's drift."""
     checks = plan.setdefault("dependent_checks", {})
     for task in plan["tasks"].values():
         if task["status"] == "done":
-            checks[task["id"]] = sorted(set(checks.get(task["id"], [])) | {task["id"]})
+            checks[task["id"]] = sorted(set(checks.get(task["id"], [])) | {REVISE_ORIGIN})
     if not checks:
         plan.pop("dependent_checks")
 
@@ -127,10 +89,10 @@ def dependent_checks(plan):
     for tid, sources in sorted(plan.get("dependent_checks", {}).items()):
         status = plan["tasks"][tid]["status"]
         state = "done" if status == "done" else "started"
-        drifts = [source for source in sources if source != tid]
+        drifts = [source for source in sources if source != REVISE_ORIGIN]
         causes = ([f"{', '.join(drifts)} drifted"] if drifts else []) + \
-                 (["revise changed the approved requirements"] if tid in sources else [])
-        checks.append({"id": tid, "status": status, "drifted": sources,
+                 (["revise changed the approved requirements"] if REVISE_ORIGIN in sources else [])
+        checks.append({"id": tid, "status": status, "drifted": drifts,
                        "check": f"{tid} was {state} before {' and '.join(causes)}. Check it against that change: "
                                 f"drift {tid} if the change breaks it, or send revise with acknowledge [{tid}] and "
                                 "reason once it holds."})

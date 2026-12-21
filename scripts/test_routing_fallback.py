@@ -53,9 +53,15 @@ class Fallback(unittest.TestCase):
         self.assertEqual([c["provider"] for c in claim["route"]["candidates"]], ["claudeAgent", "codex"])
         self.assertFallback(claim)
         self.assertIn("borrowed", claim["model_policy_note"])
-        # plan.json keeps the schema's own value; the claim's resolution record carries the fallback.
-        stored = json.loads(self.lab.plan_path.read_text())["tasks"]["T-001"]["execution"]["model_policy"]
-        self.assertEqual(stored, "defaults")
+        # plan.json stores the fallback itself, and the schema accepts it.
+        state = json.loads(self.lab.plan_path.read_text())
+        self.assertEqual(state["tasks"]["T-001"]["execution"]["model_policy"], "defaults-fallback")
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema is not installed")
+        schema = json.loads((Path(__file__).parents[1] / "schema/plan.schema.json").read_text())
+        jsonschema.Draft202012Validator(schema).validate(state)
         # A replay of the held claim keeps saying where its route came from.
         replay = self.claim(CATALOG)
         self.assertEqual(replay["model_policy"], "defaults-fallback")

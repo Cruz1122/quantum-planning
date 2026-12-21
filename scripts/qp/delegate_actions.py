@@ -1,5 +1,5 @@
-import plan_launch as launches
-from plan_store import PlanError, require
+from qp import launches
+from qp.store import PlanError, require
 
 from qp import build
 from qp import claims

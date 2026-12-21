@@ -4,13 +4,14 @@ import copy
 import unittest
 from pathlib import Path
 
-from plan_launch import EVENTS, STATUSES, TRANSITIONS, apply, claim_view, judge, mint, upgrade
-from plan_store import PlanError
+from qp.launches import EVENTS, STATUSES, TRANSITIONS, apply, claim_view, judge, mint
+from qp.migrate import upgrade_launches as upgrade
+from qp.store import PlanError
 from testkit import concurrent_load_tests as load_tests
 
 P = {"provider": "p", "model": "m1"}
 Q = {"provider": "q", "model": "m2"}
-# The specification, written independently of plan_launch.TRANSITIONS: a status the launch moves to, "repeat" for
+# The specification, written independently of qp.launches.TRANSITIONS: a status the launch moves to, "repeat" for
 # a no-op, or the error code that refuses the event. Track and fail use a run and a failure the launch has not seen.
 EXPECTED = {
     "pending": {"track": "tracked", "fail": "failed", "complete": "done", "supersede": "retired", "retire": "retired",
@@ -162,13 +163,14 @@ if __name__ == "__main__":
 
 
 class LedgerOwnership(unittest.TestCase):
-    def test_only_plan_launch_reads_or_writes_launch_records(self):
-        """Every other module goes through plan_launch, so the table above is the whole lifecycle."""
+    def test_only_launches_reads_or_writes_launch_records(self):
+        """Every other module goes through qp.launches, so the table above is the whole lifecycle. qp.migrate builds
+        the ledger of a claim stored before it existed, the one other writer, and goes when that upgrade goes."""
         # Keys only a launch record or the task's ledger holds; request fields such as failure are excluded.
         owned = {"launches", "legacy", "deferred_until_unix", "retired_at", "done_at"}
         scripts = Path(__file__).parent
-        for path in sorted(scripts.glob("plan*.py")):
-            if path.name == "plan_launch.py":
+        for path in [scripts / "plan.py", *sorted((scripts / "qp").glob("*.py"))]:
+            if path.name in {"launches.py", "migrate.py"}:
                 continue
             for node in ast.walk(ast.parse(path.read_text(), str(path))):
                 key = None

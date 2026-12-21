@@ -6,10 +6,9 @@ SCOPED and reaches judge() through named(); the ledger's own moves (next, rerout
 directly. Writes go only through apply(), so a rejected report changes nothing. Records stay on the task after their
 attempt ends, so a late report for a retired launch is recognized and refused instead of reaching the next attempt.
 """
-import hashlib
 import secrets
 
-from plan_store import PlanError, now, require
+from qp.store import PlanError, now, require
 
 STATUSES = ("pending", "tracked", "failed", "done", "retired")
 EVENTS = ("track", "fail", "complete", "supersede", "retire", "record", "work")
@@ -381,53 +380,3 @@ def claim_view(task):
     elif execution.get("mode") == "delegated":
         entry["routes_exhausted"] = True
     return entry
-
-
-LEGACY_FIELDS = ("launches", "launch_id", "route", "failed_launches", "run_id", "deadline_at", "cancel_requested_at")
-
-
-def upgrade(plan, project):
-    """Move claims stored before the launch ledger into it, the same way on every read until a write saves it.
-
-    A legacy claim derived its launch ID as <worker>-l<launches>. Where two tasks derive the same ID, or one an
-    issued ID already holds, neither keeps it: each gets a qualified ID derived from its task and attempt instead,
-    so no native launch keyed by the shared ID can match another task's run.
-    """
-    legacy = [task for task in plan["tasks"].values() if "launches" not in task
-              and any(field in task.get("execution", {}) for field in LEGACY_FIELDS)]
-    derived = {}
-    for task in legacy:
-        execution = task["execution"]
-        count = execution.get("launches", 0)
-        if "launch_id" not in execution and count and execution.get("route", True) is not None:
-            derived[task["id"]] = f"{task['worker']}-l{count}"
-    issued = [launch["id"] for task in plan["tasks"].values() for launch in task.get("launches", [])]
-    issued += [task["execution"]["launch_id"] for task in legacy if "launch_id" in task["execution"]]
-    shared = {value for value in derived.values() if [*derived.values(), *issued].count(value) > 1}
-    for task in legacy:
-        execution = task["execution"]
-        number = len(task.get("retired_workers", [])) + 1
-        count = execution.pop("launches", 0)
-        current_id = execution.pop("launch_id", None) or derived.get(task["id"])
-        if current_id in shared:
-            digest = hashlib.sha256(f"{task['worker']}|{task['id']}|{count}".encode()).hexdigest()[:16]
-            current_id = f"{project}-{plan['key']}-{task['id']}-a{number}-l{count}-{digest}"
-        route = execution.pop("route", False)
-        run = {field: execution.pop(field) for field in ("run_id", "deadline_at", "cancel_requested_at")
-               if field in execution}
-        at = execution.get("claimed_at", now().isoformat())
-        records = [{"id": failed, "worker": task["worker"], "candidate": None, "status": "failed", "at": at,
-                    "failure": {"kind": "other", "candidate": None}} for failed in execution.pop("failed_launches", [])]
-        head = None
-        if route:
-            # A legacy route listed its untried candidates, the launched one first.
-            execution["candidates"] = route["candidates"]
-            head = dict(route["candidates"][0])
-        if route is not None and (current_id or run):
-            status = "done" if task["status"] == "done" else "tracked" if "run_id" in run else "pending"
-            current_id = current_id or f"{project}-{plan['key']}-{task['id']}-a{number}-l0-{run['run_id']}"
-            # Its worker got a brief without a launch ID, so a completion may name none (see completing_launch).
-            records.append({"id": current_id, "worker": task["worker"], "candidate": head, "status": status,
-                            "at": at, "legacy": True, **run})
-        task["launches"] = records
-    return plan

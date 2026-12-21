@@ -1,4 +1,4 @@
-import plan_launch as launches
+from qp import launches
 
 from qp import claims
 from qp import drift_state
@@ -36,7 +36,7 @@ def spec_view(spec, fields):
 def plan_action(plan):
     """Name the one step that moves the plan forward, and the blocked tasks that need an owner.
 
-    Every action names a request the CLI accepts in this state; next_request in plan_orchestrate builds it.
+    Every action names a request the CLI accepts in this state; qp.orchestrate_next builds its next_request.
     """
     tasks = plan["tasks"].values()
     blocked = [task["id"] for task in tasks if task["status"] == "blocked"]

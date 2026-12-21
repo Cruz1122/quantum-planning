@@ -1,4 +1,4 @@
-import plan_launch as launches
+from qp import launches
 
 from qp import claim_steps
 from qp import claims
@@ -96,7 +96,7 @@ def next_request(plan, action):
             task_id = status["overdue"][0]
             return claim_request(task_id, "cancel-requested") if launches.run_of(plan["tasks"][task_id]) else requeue(task_id)
         if action == "reconcile_launch":
-            # A claim with no route left, or a legacy claim without a launch, can only be released.
+            # A claim with no route left can only be released.
             return requeue(status["unconfirmed"][0])
         inline = [plan["tasks"][entry["id"]] for entry in actionable if entry.get("mode") == "inline"]
         if action == "reconcile_phase":

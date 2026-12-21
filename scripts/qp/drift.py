@@ -1,5 +1,5 @@
-import plan_launch as launches
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp import launches
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 from qp import brief
 from qp import build

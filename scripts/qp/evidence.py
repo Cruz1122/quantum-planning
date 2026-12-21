@@ -2,8 +2,8 @@ import hashlib
 import json
 import re
 
-import plan_launch as launches
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp import launches
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 from qp import claim_steps
 from qp import drift_state
@@ -31,7 +31,7 @@ def evidence_digest(evidence, *, canonical=True):
 
 def discarded_evidence(task, evidence):
     """Whether evidence repeats a body a drift discarded. Digests stored before the canonical one still match raw."""
-    digests = task.get("reopened", {}).get("discarded", [])
+    digests = task.get("reopened", task.get("revised", {})).get("discarded", [])
     return evidence_digest(evidence) in digests or evidence_digest(evidence, canonical=False) in digests
 
 

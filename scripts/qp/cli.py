@@ -1,8 +1,8 @@
 import re
 from datetime import datetime, timedelta
 
-import plan_launch as launches
-from plan_store import PlanError, now, require
+from qp import launches
+from qp.store import PlanError, now, require
 
 from qp import boundary
 from qp import delegate_actions
@@ -76,7 +76,7 @@ MUTATIONS = {
     "wave-open": waves.open_wave, "wave-probe": waves.probe_wave, "wave-close": waves.close_wave, "converge": waves.converge,
 }
 # Each request's handler by (command, variant): the variant is its action, or its status for task-status.
-# plan_launch.SCOPED and UNSCOPED name rows of this table; test_launch_scope proves they cover every handler that
+# launches.SCOPED and UNSCOPED name rows of this table; test_launch_scope proves they cover every handler that
 # moves a launch or a claim's execution.
 HANDLERS = {
     **{(command, None): handler for command, handler in MUTATIONS.items() if command != "task-status"},
@@ -112,11 +112,6 @@ def command_catalog():
                 for name, fields in boundary.COMMANDS.items()}
     return {"usage": "plan.py COMMAND --json OBJECT, or OBJECT on stdin. Plan commands take key; all but init take "
                      "storage and expected_revision.", "commands": commands}
-
-
-def upgrade(plan, project):
-    """Read state stored by an earlier version as the current shape; any write saves it that way."""
-    return drift_state.upgrade_drifts(launches.upgrade(plan, project))
 
 
 def user_gate(action):

@@ -1,4 +1,4 @@
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 DISCIPLINES = {"TDD", "EDD", "verify-only"}
 # EARS names the system as any subject, so "div(a, b) shall ..." is as valid as "the system shall ...".

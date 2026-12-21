@@ -255,15 +255,14 @@ def wrong_target(lab, action, command, request):
     approvable drift), not from the request builder that emitted the step.
     """
     import json
-    import plan_domain
-    import plan_launch
+    from qp import claims, drift_state, launches, migrate
     if lab.plan_path is None or not lab.plan_path.exists():
         return None
     state = json.loads(lab.plan_path.read_text())
     if request.get("key") != state["key"]:
         return None
     tasks = state["tasks"]
-    if any("launches" not in entry and any(field in entry.get("execution", {}) for field in plan_launch.LEGACY_FIELDS)
+    if any("launches" not in entry and any(field in entry.get("execution", {}) for field in migrate.LEGACY_FIELDS)
            for entry in tasks.values()):
         # Claims stored before the launch ledger get their launch IDs when the CLI reads them, not on disk.
         return None
@@ -272,7 +271,7 @@ def wrong_target(lab, action, command, request):
     try:
         if command == "next" and action == "dispatch":
             claimed = [entry for entry in tasks.values() if entry["status"] == "in_progress"]
-            runnable = plan_domain.runnable_tasks(state, claimed, parallel=True)
+            runnable = claims.runnable_tasks(state, claimed, parallel=True)
             if runnable and task_id != runnable[0]["id"]:
                 return f"dispatch claims {runnable[0]['id']}, the first runnable task, not {task_id}"
         if command == "orchestrate" and request.get("action") in {"track", "requeue", "cancel-requested"}:
@@ -280,12 +279,12 @@ def wrong_target(lab, action, command, request):
                 return f"{request['action']} names {task_id}, which holds no claim"
             if request.get("worker") != task["worker"]:
                 return f"{task_id} is held by {task['worker']}, not {request.get('worker')}"
-            for field, expected in (("launch_id", plan_launch.current_id(task)), ("run_id", plan_launch.run_of(task))):
+            for field, expected in (("launch_id", launches.current_id(task)), ("run_id", launches.run_of(task))):
                 if request.get(field) is not None and request[field] != expected:
                     return f"{task_id}'s {field} is {expected}, not {request[field]}"
         if action == "resume_inline" and task is not None and request.get("worker") != task.get("worker"):
             return f"{task_id} is held by {task.get('worker')}, not {request.get('worker')}"
-        if command == "approve" and request.get("phase") == "drift" and not plan_domain.approvable_drift(state, task_id):
+        if command == "approve" and request.get("phase") == "drift" and not drift_state.approvable_drift(state, task_id):
             return f"the drift of {task_id} is not approvable"
         if action == "revise_blocked" and command == "revise" and (
                 task is None or task["status"] != "blocked" or task_id in state["drifts"]):

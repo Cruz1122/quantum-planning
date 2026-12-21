@@ -10,7 +10,6 @@ claimed by a delegated worker, or already done.
 import json
 import re
 import tempfile
-import time
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -200,14 +199,17 @@ class ReviewFiveStates(GuidedState):
         created = self.send("init", **KEY, title="Await", spec=SPEC, tasks=[task("T-001")])
         self.step(created, "dispatch")
         claim = self.send("next", **LEAD, task_id="T-001", delegated=True, parallel=True, capabilities=CAP)
+        # A deadline an hour away cannot pass under any load before the first resume; the overdue case then moves it
+        # into the past on disk, so neither half depends on how fast the machine runs.
         tracked = self.send("orchestrate", **{**claim["next_request"]["request"], "run_id": "native-1",
-                                              "timeout_seconds": 2})
+                                              "timeout_seconds": 3600})
         self.assertEqual(tracked["next_action"], "await_event")
         resumed = self.send("resume")["selected"]
         self.assertEqual(resumed["next_action"], "await_event")
         self.assertEqual(resumed["await"]["deadline_at"], tracked["await"]["deadline_at"])
-        while datetime.now(UTC) <= datetime.fromisoformat(tracked["await"]["deadline_at"]):
-            time.sleep(0.1)
+        document = self.plan()
+        document["tasks"]["T-001"]["launches"][-1]["deadline_at"] = "2000-01-01T00:00:00+00:00"
+        self.lab.plan_path.write_text(json.dumps(document))
         overdue = self.send("resume")["plans"][0]
         self.assertEqual(overdue["next_action"], "recover_overdue")
         self.assertEqual(overdue["next_request"]["request"]["action"], "cancel-requested")

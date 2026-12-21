@@ -1,5 +1,5 @@
-import plan_launch as launches
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp import launches
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 from qp import evidence
 from qp import findings
@@ -63,7 +63,7 @@ def claim_recovery(plan, task):
 
 
 def claim_launch(plan, task, request, data, **guards):
-    """Judge the launch a worker's request names (plan_launch.named). A refusal carries the claim's current steps."""
+    """Judge the launch a worker's request names (launches.named). A refusal carries the claim's current steps."""
     try:
         return launches.named(plan, task, request, data, **guards)
     except PlanError as exc:

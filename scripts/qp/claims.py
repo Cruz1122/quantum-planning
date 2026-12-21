@@ -1,7 +1,7 @@
 import secrets
 
-import plan_launch as launches
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp import launches
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 from qp import brief
 from qp import build
@@ -13,12 +13,6 @@ def get_task(plan, data):
     tid = types.string(data.get("task_id"), "task ID", pattern=build.TASK_ID)
     require(tid in plan["tasks"], "Task is not in this plan.", "not_found", task_id=tid)
     return plan["tasks"][tid]
-
-
-def require_current_claim(plan, task):
-    coordinator = plan.get("orchestration")
-    require(task.get("execution") or not coordinator or coordinator.get("implicit"),
-            "Recover this old claim through orchestrate requeue before continuing it.", "legacy_claim")
 
 
 def claim_hint(plan, task):
@@ -39,15 +33,13 @@ def claim_hint(plan, task):
     return "Claim it with next and this worker, or send complete, which claims inline work."
 
 
-def running_task(plan, data, *, allow_legacy=False):
+def running_task(plan, data):
     task = get_task(plan, data)
     worker = types.string(data.get("worker"), "worker", single_line=True)
     if task["status"] != "in_progress" or task.get("worker") != worker:
         raise PlanError("not_claimed", "The worker must claim this task via next.",
                         claimed_by=task["worker"] if task["status"] == "in_progress" else None,
                         status=task["status"], hint=claim_hint(plan, task))
-    if not allow_legacy:
-        require_current_claim(plan, task)
     return task
 
 
@@ -144,7 +136,6 @@ def next_task(plan, data):
     owned = next((task for task in active if worker and task.get("worker") == worker), None)
     if owned:
         # The holder keeps its brief in every phase, so it can finish while the plan awaits an approval.
-        require_current_claim(plan, owned)
         require_claim_coordinator(plan, data, delegated)
         require(task_id in (None, owned["id"]), "This worker already holds a different task.", "worker_busy")
         return {"state": "ready", "worker": worker, "task": views.task_view(owned),

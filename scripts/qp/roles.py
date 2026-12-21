@@ -1,5 +1,5 @@
-import plan_launch as launches
-from plan_store import PlanError, require
+from qp import launches
+from qp.store import PlanError, require
 
 from qp import brief
 from qp import claim_steps
@@ -215,11 +215,11 @@ def claim_dispatch(plan, task, store):
         view.update(worker=task["worker"], brief=brief.task_brief(plan, task, commands=True))
         policy = task["execution"].get("model_policy")
         resolved = plan["delegation_records"].get(f"{task['id']}/implement/resolved", {})
-        if policy == "defaults" and resolved.get("policy") == "defaults-fallback":
-            # plan.json stores defaults-fallback as defaults; the claim's resolution record keeps the reason.
-            view.update(model_policy="defaults-fallback", model_policy_note=resolved["policy_note"])
-        elif policy:
+        if policy:
             view["model_policy"] = policy
+        if policy == "defaults-fallback":
+            # The claim's resolution record keeps why no configured route was launchable.
+            view["model_policy_note"] = resolved["policy_note"]
         if policy == "defaults" and "model_policy_note" not in view:
             view["model_policy_note"] = ("models.json sets no policy for this tier, so the route uses defaults derived "
                                          "from capabilities: the best effort-compatible model first, then a fallback "
@@ -267,8 +267,7 @@ def claim_and_route(plan, data, *, store):
     if execution.get("mode") == "delegated" and changed:
         if sent:
             pool, policy = route_claim(plan, data, task, result, store)
-            # The plan schema knows only models.json and defaults; claim_dispatch restores defaults-fallback.
-            execution.update(candidates=pool, unusable=[], model_policy="defaults" if policy == "defaults-fallback" else policy)
+            execution.update(candidates=pool, unusable=[], model_policy=policy)
             launches.mint(plan, task, store.key, pool[0])
         else:
             # A launch without a route names no model to start, so a new delegated claim needs the runtime catalog.

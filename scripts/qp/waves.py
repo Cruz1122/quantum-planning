@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 from qp import build
 from qp import claims

@@ -284,9 +284,8 @@ class PlanCLI(unittest.TestCase):
             self.track(claims[worker], f"run-{worker}")
         waiting = self.call("orchestrate")
         self.assertEqual(waiting["state"], "waiting_for_worker")
-        # Fresh workers are awaited, never cancelled; bounded_wait is still accepted and changes nothing.
+        # Fresh workers are awaited, never cancelled.
         self.assertEqual(waiting["next_action"], "await_event")
-        self.assertEqual(self.call("orchestrate", bounded_wait=True)["next_action"], "await_event")
         self.call("orchestrate", action="handoff", coordinator="lead", successor="new", reason="Transfer",
                   error="workers_active")
         self.assertEqual([item["worker"] for item in waiting["active"]], ["slow", "fast"])
@@ -365,7 +364,7 @@ class PlanCLI(unittest.TestCase):
                   reason="Stopped cleanly", stopped=True)
         self.assertFalse(self.claim("third", coordinator="lead")["task"]["checklist"][0]["checked"])
 
-    def test_takeover_can_recover_a_legacy_claim_with_checks(self):
+    def test_takeover_can_release_a_claim_stored_without_execution(self):
         plan = self.init([task(), task("T-002", depends=["T-001"])])
         self.claim("old-worker")
         self.call("check", task_id="T-001", worker="old-worker", item_id="C-1")
@@ -374,16 +373,10 @@ class PlanCLI(unittest.TestCase):
         del state["tasks"]["T-001"]["execution"]
         path.write_text(json.dumps(state))
         self.call("orchestrate", action="takeover", coordinator="lead", previous="old-worker",
-                  stopped=True, reason="The legacy process terminated")
+                  stopped=True, reason="The old process terminated")
         self.assertEqual(self.call("orchestrate")["next_action"], "reconcile_takeover")
-        self.call("next", task_id="T-001", worker="old-worker", error="legacy_claim")
-        self.call("check", task_id="T-001", item_id="C-1", worker="old-worker", error="legacy_claim")
-        self.call("drift", task_id="T-001", worker="old-worker", reason="Stale result",
-                  hard=["public-contract"], error="legacy_claim")
-        self.call("task-status", task_id="T-001", status="done", worker="old-worker",
-                  coordinator="lead", error="legacy_claim")
         self.call("orchestrate", action="requeue", coordinator="lead", task_id="T-001",
-                  worker="old-worker", stopped=True, reason="The legacy process stopped")
+                  worker="old-worker", stopped=True, reason="The old process stopped")
         self.assertFalse(self.claim("new-worker", coordinator="lead")["task"]["checklist"][0]["checked"])
 
     def test_overdue_worker_remains_actionable_during_drift_approval(self):
@@ -764,6 +757,80 @@ class PlanCLI(unittest.TestCase):
         self.call("check", task_id=task_id, item_id="C-1", worker=worker)
         return self.call("task-status", task_id=task_id, status="done", worker=worker, error=error,
                          evidence={"commands": [{"command": "true", "result": "Verified", "exit_code": 0}]}, **data)
+
+    def test_bounded_wait_is_an_unknown_field(self):
+        self.init([task()])
+        refused = self.call("orchestrate", bounded_wait=True, error="invalid_request")
+        self.assertEqual(refused["error"]["fields"], ["bounded_wait"], refused)
+
+    def test_a_claim_stored_without_execution_reads_as_an_inline_claim(self):
+        plan = self.init([task(), task("T-002", depends=["T-001"])])
+        self.claim("old-worker")
+        path = Path(plan["path"]) / "plan.json"
+        state = json.loads(path.read_text())
+        del state["tasks"]["T-001"]["execution"]
+        path.write_text(json.dumps(state))
+        status = self.call("orchestrate")
+        self.assertEqual(status["active"][0]["mode"], "inline", status)
+        self.call("check", task_id="T-001", item_id="C-1", worker="old-worker")
+        self.finish("T-001", "old-worker")
+        self.assertValidState()
+
+    def test_init_writes_the_schema_version(self):
+        plan = self.init([task()])
+        self.assertEqual(json.loads((Path(plan["path"]) / "plan.json").read_text())["version"], 1)
+        self.assertValidState()
+
+    def test_a_revised_edd_task_refuses_its_pre_drift_baseline(self):
+        edd = task(discipline="EDD")
+        self.init([edd, task("T-002")])
+        self.claim(task_id="T-001")
+        baseline = {"dataset": "golden", "graders": "rubric", "baseline": 0.7, "threshold": 0.9, "runs": 3}
+        self.call("prepare-edd", worker="parent", task_id="T-001", baseline=baseline)
+        # Claimed and never done: the drift marks the task revised, not reopened, and still keeps the baseline digest.
+        self.call("drift", worker="parent", task_id="T-001", reason="Grade the new rubric",
+                  task={"checklist": ["Measure again"]})
+        self.assertIn("revised", self.claim("parent-retry", task_id="T-001")["brief"])
+        self.call("prepare-edd", worker="parent-retry", task_id="T-001", baseline=baseline, error="invalid_evidence")
+        self.call("prepare-edd", worker="parent-retry", task_id="T-001", baseline={**baseline, "baseline": 0.6})
+        self.assertValidState()
+
+    def test_a_revise_of_approved_requirements_records_itself_as_the_check_origin(self):
+        self.gated([task(), task("T-002")])
+        self.claim(task_id="T-001")
+        self.finish("T-001", "parent")
+        self.call("revise", spec={"requirements": [REQ, "The system shall log each saved change."]},
+                  reason="Log saves")
+        project = self.call("resume")["project_key"]
+        stored = json.loads((self.home / ".local/state/plans" / project / "sample/plan.json").read_text())
+        self.assertEqual(stored["dependent_checks"], {"T-001": ["revise"]})
+        check = self.call("progress")["dependent_checks"][0]
+        self.assertEqual((check["id"], check["drifted"]), ("T-001", []), check)
+        self.assertIn("revise changed the approved requirements", check["check"])
+        self.assertValidState()
+
+    def test_note_on_a_done_task_records_the_finding_while_the_plan_is_open(self):
+        self.init([task(files=["a.txt"]), task("T-002", files=["b.txt"])])
+        self.claim(task_id="T-001")
+        self.finish("T-001", "parent")
+        noted = self.call("note", task_id="T-001", worker="parent", kind="fact", paths=["a.txt"],
+                          text="Found after completion")
+        self.assertTrue(noted["created"], noted)
+        self.assertEqual(noted["finding"]["task_id"], "T-001")
+        self.assertValidState()
+
+    def test_note_on_a_complete_plan_says_it_is_read_only_and_names_init(self):
+        self.init([task(files=["a.txt"])])
+        self.claim()
+        self.finish("T-001", "parent")
+        if self.call("progress")["phase"] == "validation":
+            self.call("orchestrate", action="start", coordinator="parent")
+            self.call("finalize", coordinator="parent", evidence=VERIFIED)
+        self.assertEqual(self.call("progress")["phase"], "complete")
+        refused = self.call("note", task_id="T-001", worker="parent", kind="fact", paths=["a.txt"], text="Late",
+                            error="wrong_phase")
+        self.assertIn("read-only", refused["error"]["message"])
+        self.assertIn("init", refused["error"]["message"] + refused["error"].get("hint", ""))
 
     def test_task_context_route_is_validated_and_defaults_empty(self):
         self.init([task("T-001")])
@@ -1264,8 +1331,8 @@ class PlanCLI(unittest.TestCase):
         self.assertValidState()
 
     def test_ears_checks_the_subject_and_the_response_separately(self):
-        from plan_domain import EARS_PATTERN, ears
-        from plan_store import PlanError
+        from qp.ears import EARS_PATTERN, ears
+        from qp.store import PlanError
         # Rows from the third adversarial review and earlier rounds: (accepted, requirement).
         table = [
             (True, "The parser shall reject empty input."),
@@ -1659,7 +1726,7 @@ class PlanCLI(unittest.TestCase):
         self.assertEqual(self.guide("orchestrate"), "resume_inline")
         self.step("complete", task_id="T-002", worker="inline", coordinator="lead", checked="all", evidence=VERIFIED)
         self.assertEqual(self.guide("orchestrate"), "await_event")
-        status = self.call("orchestrate", bounded_wait=True)
+        status = self.call("orchestrate")
         self.assertEqual((status["next_action"], status["next_request"]), ("await_event", None))
         self.age_claim("T-001")
         self.assertEqual(self.guide("orchestrate"), "recover_overdue")
@@ -1675,19 +1742,19 @@ class PlanCLI(unittest.TestCase):
                   worker=retry["worker"], run_id="run-2")
         self.assertEqual(self.guide("orchestrate"), "cancellation_pending")
 
-    def test_legacy_claim_without_a_coordinator_is_guided_to_register_one(self):
+    def test_a_claim_stored_without_execution_or_coordinator_resumes_inline(self):
         path = Path(self.init([task("T-001"), task("T-002", depends=["T-001"])])["path"]) / "plan.json"
         document = json.loads(path.read_text())
         document["tasks"]["T-001"].update(status="in_progress", worker="old")
         document.pop("orchestration", None)
         path.write_text(json.dumps(document))
         status = self.call("orchestrate")
-        self.assertEqual((status["next_action"], status["next_request"]["request"]["action"]), ("reconcile_launch", "start"))
+        self.assertEqual((status["next_action"], status["next_request"]["request"]["worker"]), ("resume_inline", "old"))
         self.assertGuidanceAccepted(status)
         noted = self.call("note", task_id="T-001", worker="old", kind="fact", paths=["T-001.txt"], text="Old claim")
         self.assertTrue(noted["created"])
-        self.step("orchestrate", action="start", coordinator="lead")
-        self.assertEqual(self.guide("orchestrate"), "reconcile_launch")
+        # The claim's worker registered as the implicit coordinator, as a claim does now, and finishes its work.
+        self.finish("T-001", "old")
 
     def test_guided_actions_are_documented(self):
         # The next_action table rows and the recovery bullets name every action the CLI can return.
@@ -1781,8 +1848,8 @@ class PlanCLI(unittest.TestCase):
             import jsonschema
         except ImportError:
             self.skipTest("jsonschema is not installed")
-        from plan_domain import ears
-        from plan_store import PlanError
+        from qp.ears import ears
+        from qp.store import PlanError
         plan_schema = json.loads(doc_text("schema/plan.schema.json"))
         schema_ears = jsonschema.Draft202012Validator({**plan_schema["$defs"]["ears"], "$defs": plan_schema["$defs"]})
         samples = [REQ, DIVIDE_REQ, "The system SHALL persist each change.", "WHEN b is 0, div(a, b) SHALL raise.",

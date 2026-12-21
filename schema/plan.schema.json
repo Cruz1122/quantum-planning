@@ -301,6 +301,7 @@
       }
     },
     "dependent_checks": {
+      "description": "Each task to check, with its origins: the drifted tasks, and revise when a revise of approved requirements listed it.",
       "type": "object",
       "propertyNames": {
         "pattern": "^T-[0-9]{3,}$"
@@ -308,8 +309,15 @@
       "additionalProperties": {
         "type": "array",
         "items": {
-          "type": "string",
-          "pattern": "^T-[0-9]{3,}$"
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^T-[0-9]{3,}$"
+            },
+            {
+              "const": "revise"
+            }
+          ]
         },
         "minItems": 1
       }
@@ -715,10 +723,11 @@
               }
             },
             "model_policy": {
-              "description": "Where the pool came from: models.json, or defaults derived from the catalog.",
+              "description": "Where the pool came from: models.json, defaults derived from the catalog, or defaults-fallback when no configured route was launchable.",
               "enum": [
                 "models.json",
-                "defaults"
+                "defaults",
+                "defaults-fallback"
               ]
             }
           },
@@ -733,7 +742,7 @@
           "uniqueItems": true
         },
         "launches": {
-          "description": "Every launch of every attempt of this task, oldest first. plan_launch owns all writes.",
+          "description": "Every launch of every attempt of this task, oldest first. qp.launches owns all writes.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/launch"
@@ -767,6 +776,15 @@
             "reason": {
               "type": "string",
               "minLength": 1
+            },
+            "discarded": {
+              "description": "Digests of the EDD baselines a drift discarded before the task was ever done.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "minItems": 1
             }
           },
           "additionalProperties": false
@@ -1418,7 +1436,7 @@
       "additionalProperties": false
     },
     "launch": {
-      "description": "One launch of a delegated attempt. Status moves only through plan_launch.TRANSITIONS.",
+      "description": "One launch of a delegated attempt. Status moves only through qp.launches.TRANSITIONS.",
       "type": "object",
       "required": [
         "id",

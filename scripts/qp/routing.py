@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from plan_store import PlanError, require
+from qp.store import PlanError, require
 
 from qp import build
 from qp import types

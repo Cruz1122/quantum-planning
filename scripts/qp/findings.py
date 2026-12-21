@@ -1,6 +1,6 @@
 import re
 
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 from qp import claim_steps
 from qp import claims
@@ -40,10 +40,16 @@ def record_reason(plan, task, worker, label, reason):
 
 
 def note(plan, data):
+    require(plan["phase"] != "complete", "A completed plan is read-only: it records no new finding.", "wrong_phase",
+            hint="Start a new plan with init and record the finding there.")
     if "coordinator" in data:
         actor = claims.require_coordinator(plan, data["coordinator"])
         task = claims.get_task(plan, data)
         worker = types.string(data["worker"], "worker", single_line=True) if "worker" in data else actor
+    elif claims.get_task(plan, data)["status"] == "done":
+        # A finding about finished work still informs later briefs while the plan is open.
+        task = claims.get_task(plan, data)
+        worker = types.string(data.get("worker"), "worker", single_line=True)
     else:
         task = claims.running_task(plan, data)
         worker = task["worker"]

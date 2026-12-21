@@ -1,7 +1,7 @@
 import re
 from graphlib import CycleError, TopologicalSorter
 
-from plan_store import FINDING_KINDS, KEY, PlanError, now, require
+from qp.store import FINDING_KINDS, KEY, PlanError, now, require
 
 from qp import ears
 from qp import execution

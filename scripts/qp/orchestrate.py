@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 
-import plan_launch as launches
-from plan_store import now, require
+from qp import launches
+from qp.store import now, require
 
 from qp import build
 from qp import claims
@@ -23,14 +23,12 @@ def execution_status(plan):
     for task in plan["tasks"].values():
         if task["status"] != "in_progress":
             continue
-        execution = task.get("execution", {})
+        execution = task["execution"]
         # The candidate pool stays out of status; the launch ID is what a coordinator matches a native launch by.
         entry = {"id": task["id"], "worker": task["worker"], **launches.claim_view(task)}
         if inherited_workers.get(task["id"]) == task["worker"]:
             entry["inherited"] = True
-        if not execution:
-            entry["legacy_claim"] = True
-        elif execution["mode"] == "delegated" and "run_id" not in entry:
+        if execution["mode"] == "delegated" and "run_id" not in entry:
             entry["launch_pending"] = True
         if deadline := entry.get("deadline_at"):
             entry["overdue"] = datetime.fromisoformat(deadline) <= timestamp
@@ -43,7 +41,7 @@ def execution_status(plan):
     # A claim with no route left is released before anything else is dispatched, so it is listed first.
     exhausted = [entry["id"] for entry in actionable if entry.get("routes_exhausted")]
     unconfirmed = exhausted + [entry["id"] for entry in actionable if entry["id"] not in exhausted
-                               and (entry.get("launch_pending") or entry.get("legacy_claim"))]
+                               and entry.get("launch_pending")]
     runnable = []
     if plan["phase"] == "ready":
         claimed = [task for task in plan["tasks"].values() if task["status"] == "in_progress"]
@@ -68,7 +66,7 @@ def execution_status(plan):
     elif overdue:
         next_action = "recover_overdue"
     elif unconfirmed:
-        # A fresh launch is tracked by its ID; a legacy claim without a launch can only be released.
+        # A fresh launch is tracked by its ID; a claim with no route left (listed first) can only be released.
         first = next(entry for entry in actionable if entry["id"] == unconfirmed[0])
         next_action = "track_launch" if first.get("launch_pending") else "reconcile_launch"
     elif plan["phase"] != "ready" and any(entry.get("mode") == "inline" for entry in actionable):
@@ -121,8 +119,6 @@ def orchestrate(plan, data):
 
 
 def report_status(plan, data):
-    # bounded_wait is still accepted: await_event no longer depends on it.
-    types.flag(data, "bounded_wait")
     # Whether a delegated claim can route at all, so the coordinator picks inline work before calling next.
     return {**execution_status(plan), "models_json": routing.models_state()}, False
 
@@ -196,7 +192,7 @@ def request_cancellation(plan, data):
 def requeue_claim(plan, data):
     claim_task(plan, data)
     coordinator = plan["orchestration"]["id"]
-    task = claims.running_task(plan, data, allow_legacy=True)
+    task = claims.running_task(plan, data)
     launches.named(plan, task, ("orchestrate", "requeue"), data)
     require(types.flag(data, "stopped"), "Confirm that the worker has stopped before reassigning it.", "worker_not_stopped")
     require(launches.run_of(task) == data.get("run_id"), "The worker run does not match the active claim.",

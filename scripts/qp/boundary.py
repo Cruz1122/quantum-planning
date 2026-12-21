@@ -1,4 +1,4 @@
-from plan_store import PlanError
+from qp.store import PlanError
 
 COMMANDS = {
     "classify": {"key", "signals", "unit"},
@@ -9,7 +9,7 @@ COMMANDS = {
     "spec": {"key", "section"},
     "next": {"key", "worker", "parallel", "task_id", "coordinator", "delegated", "capabilities", "available"},
     "orchestrate": {"key", "action", "coordinator", "mode", "successor", "previous", "stopped", "reason",
-                    "task_id", "worker", "run_id", "launch_id", "timeout_seconds", "bounded_wait"},
+                    "task_id", "worker", "run_id", "launch_id", "timeout_seconds"},
     "check": {"key", "task_id", "item_id", "worker", "checked", "launch_id"},
     "complete": {"key", "task_id", "worker", "coordinator", "checked", "evidence", "preserved", "integration", "reason",
                  "launch_id"},
@@ -48,7 +48,7 @@ FIELD_KINDS = {
                      "candidate"), OBJECT),
     **dict.fromkeys(("tasks", "replace_tasks", "patch_tasks", "hard", "paths", "preserved", "available",
                      "parallel_candidates", "acknowledge"), ARRAY),
-    **dict.fromkeys(("parallel", "delegated", "stopped", "bounded_wait", "supported"), BOOLEAN),
+    **dict.fromkeys(("parallel", "delegated", "stopped", "supported"), BOOLEAN),
     **dict.fromkeys(("timeout_seconds", "expected_revision", "probe_id", "slots", "retry_after_seconds"), INTEGER),
     "checked": ("string", "array"), "integration": ("string", "array"),
 }

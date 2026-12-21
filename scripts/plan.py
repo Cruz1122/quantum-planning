@@ -6,7 +6,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
-from plan_store import STORAGE_HELP, PlanError, require
+from qp.store import STORAGE_HELP, PlanError, require
 from qp import boundary
 from qp import cli
 from qp import dispatch as dispatch_mod

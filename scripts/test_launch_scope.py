@@ -1,10 +1,10 @@
-"""Every request that can name a launch is a row of plan_launch.SCOPED, and every row judges it before any write.
+"""Every request that can name a launch is a row of qp.launches.SCOPED, and every row judges it before any write.
 
 The behavioral test fires each row at one delegated claim with three launch IDs that are no longer the claim's:
 a superseded launch of the same attempt, a launch of the requeued previous attempt, and another task's launch.
 Each must be refused with plan.json and the model deferrals byte-identical. The current launch must pass the same
 check. The structural tests read the scripts' syntax trees: every handler that moves a launch or a claim's execution
-is classified, every SCOPED handler reaches plan_launch.named, and nothing outside plan_launch calls judge.
+is classified, every SCOPED handler reaches launches.named, and nothing outside qp.launches calls judge.
 """
 import ast
 import tempfile
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import plan
 from testkit import concurrent_load_tests as load_tests
-from plan_launch import SCOPED, UNSCOPED
+from qp.launches import SCOPED, UNSCOPED
 from test_guidance_walks import CAP, Lab
 
 SCRIPTS = Path(__file__).parent
@@ -145,15 +145,7 @@ class ScopedRequests(unittest.TestCase):
 
 def module_graph():
     """Top-level functions of the plan scripts by (module, name), with every known function each one references."""
-    paths = sorted(SCRIPTS.glob("plan*.py")) + sorted((SCRIPTS / "qp").glob("*.py"))
-    reexports = {}
-    for path in paths:
-        if path.name != "plan_domain.py":
-            continue
-        for node in ast.parse(path.read_text(), str(path)).body:
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("qp."):
-                for alias in node.names:
-                    reexports[alias.asname or alias.name] = (node.module, alias.name)
+    paths = [SCRIPTS / "plan.py", *sorted((SCRIPTS / "qp").glob("*.py"))]
     functions, references = {}, {}
     for path in paths:
         tree = ast.parse(path.read_text(), str(path))
@@ -186,13 +178,11 @@ def module_graph():
                 elif isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name) and child.value.id in aliases:
                     found.add((aliases[child.value.id], child.attr))
             references[(owner, name)] = found
-    for owner, found in references.items():
-        references[owner] = {reexports.get(ref, ref) if ref[0] == "plan_domain" else ref for ref in found}
     return functions, references
 
 
 # A floor for the derivation below, which must find at least the ledger's known writers.
-KNOWN_WRITERS = {("plan_launch", name) for name in (
+KNOWN_WRITERS = {("qp.launches", name) for name in (
     "apply", "mint", "retire", "advance", "reroute", "record_failure", "finish", "request_cancel")}
 MUTATORS = {"update", "pop", "setdefault", "clear", "append", "extend", "insert", "remove"}
 LEDGER_KEYS = {"execution", "launches"}
@@ -241,7 +231,7 @@ def writes_execution(node):
 
 
 def mutates_state(node):
-    """Whether a plan_launch function changes an object it did not build itself: in that module, the ledger."""
+    """Whether a qp.launches function changes an object it did not build itself: in that module, the ledger."""
     fresh = {target.id for child in ast.walk(node) if isinstance(child, ast.Assign) and isinstance(child.value, FRESH)
              for target in child.targets if isinstance(target, ast.Name)}
     for target, _ in changes(node):
@@ -276,7 +266,7 @@ class ScopeIsStructural(unittest.TestCase):
     def writers(self):
         """Functions that change the launch ledger or a claim's execution, derived from the syntax trees."""
         direct = {key for key, node in self.functions.items()
-                  if (mutates_state(node) if key[0] == "plan_launch" else writes_execution(node))}
+                  if (mutates_state(node) if key[0] == "qp.launches" else writes_execution(node))}
         return {key for key in self.functions if self.reach(key) & direct}
 
     def test_every_handler_that_moves_a_launch_or_execution_is_classified(self):
@@ -292,13 +282,13 @@ class ScopeIsStructural(unittest.TestCase):
     def test_every_scoped_handler_judges_through_named(self):
         for request in SCOPED:
             with self.subTest(request=request):
-                self.assertIn(("plan_launch", "named"), self.reach(self.handler_key(plan.HANDLERS[request])))
+                self.assertIn(("qp.launches", "named"), self.reach(self.handler_key(plan.HANDLERS[request])))
 
-    def test_only_plan_launch_calls_judge(self):
+    def test_only_launches_calls_judge(self):
         for key, found in self.references.items():
             with self.subTest(function=key):
-                if key[0] != "plan_launch":
-                    self.assertNotIn(("plan_launch", "judge"), found)
+                if key[0] != "qp.launches":
+                    self.assertNotIn(("qp.launches", "judge"), found)
 
 
 if __name__ == "__main__":

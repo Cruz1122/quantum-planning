@@ -3,13 +3,14 @@ import json
 import re
 from pathlib import Path
 
-import plan_launch as launches
-from plan_store import KEY, PlanError, Store, canonical, now, render, require
+from qp import launches
+from qp.store import KEY, PlanError, Store, canonical, now, render, require
 
 from qp import boundary
 from qp import build
 from qp import claim_steps
 from qp import cli
+from qp import migrate
 from qp import delegate_actions
 from qp import drift
 from qp import orchestrate
@@ -34,8 +35,8 @@ def launch_fields(value, path=()):
 def scope_launch(command, data):
     """Refuse a launch ID that no launch can answer before anything is read, written, collected or deferred.
 
-    Only a top-level launch_id on a plan_launch.SCOPED row names a launch; its handler judges it through
-    plan_launch.named before any write. A launch-failed report for another role than implement names none.
+    Only a top-level launch_id on a launches.SCOPED row names a launch; its handler judges it through
+    launches.named before any write. A launch-failed report for another role than implement names none.
     """
     fields = sorted(launch_fields(data))
     if not fields:
@@ -90,7 +91,7 @@ def recovery(command, data, store, exc):
     backend = data["storage"] if isinstance(data.get("storage"), str) and data["storage"] in store.roots else None
     try:
         with store.selected(key, backend=backend) as (_, plan, storage):
-            cli.upgrade(plan, store.key)
+            migrate.upgrade(plan, store.key)
             if command == "revise" and exc.code == "invalid_request" \
                     and (corrected := nulled(data, exc.details.get("field"))) is not None:
                 # A malformed revise recovers through itself, never through another claim's step.
@@ -186,7 +187,7 @@ def execute(command, data, store):
     if command == "resume":
         entries, issues = store.entries()
         entries.sort(key=lambda entry: entry[1]["updated_at"], reverse=True)
-        plans = [{**cli.describe(*entry), **cli.plan_state(cli.upgrade(entry[1], store.key), entry[2])} for entry in entries
+        plans = [{**cli.describe(*entry), **cli.plan_state(migrate.upgrade(entry[1], store.key), entry[2])} for entry in entries
                  if entry[1]["phase"] != "complete"]
         active = [plan for plan in plans if plan["state"] == "active"]
         return {"project_key": store.key, "plans": plans, "selected": active[0] if len(active) == 1 else None,
@@ -201,7 +202,7 @@ def execute(command, data, store):
     storage_request = types.choice(data["storage"], set(store.roots), "storage") if "storage" in data else None
     with store.selected(key, write=write, backend=storage_request) as (path, plan, storage):
         # State stored by an earlier version reads in the current shape; any write saves it that way.
-        cli.upgrade(plan, store.key)
+        migrate.upgrade(plan, store.key)
         if "expected_revision" in data:
             require(data["expected_revision"] == plan["revision"],
                     f"The plan is at revision {plan['revision']}, not {data['expected_revision']}: it changed since "
