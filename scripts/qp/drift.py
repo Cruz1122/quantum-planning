@@ -100,14 +100,15 @@ def drift(plan, data):
         for field in ("evidence", "preserved"):
             task.pop(field, None)
     # A baseline measured before the change cannot speak for the changed requirement: the next attempt measures anew.
-    task.pop("eval_baseline", None)
+    baseline = task.pop("eval_baseline", None)
     task.update(patch)
     brief.reset_checklist(task)
-    drift_state.mark_drift(task, reason, was_done, discarded)
+    drift_state.mark_drift(task, reason, was_done, discarded, baseline)
     task.update(status="blocked", reason=reason)
     if plan["phase"] == "validation":
         plan["phase"] = "ready"
     plan["spec"].update(spec)
+    orphaned = orphaned_requirements(plan, task, before)
     was_gated = bool(plan["signals"]["hard"])
     requirements_changed = views.spec_view(plan["spec"], REQUIREMENTS_VIEW) != views.spec_view(before, REQUIREMENTS_VIEW)
     if hard and not was_gated:
@@ -140,11 +141,12 @@ def drift(plan, data):
         drift_state.resume_drift(plan, task)
     build.audit(plan, "drift", f"{task['id']} {reason}")
     dependents = sorted(other["id"] for other in plan["tasks"].values() if task["id"] in other["depends"])
-    result = {**views.progress_result(plan), **({"dependents": dependents} if dependents else {})}
+    result = {**views.progress_result(plan), **({"dependents": dependents} if dependents else {}),
+              **({"warnings": orphaned} if orphaned else {})}
     started = drift_state.record_dependent_checks(plan, task, dependents)
     if started:
         # A done dependent stays done: its evidence verified its own requirements, which this drift did not change.
-        # A running one keeps its claim. Both stay listed in dependent_checks until each is drifted.
+        # A running one keeps its claim. Both stay listed in dependent_checks until each is drifted or acknowledged.
         done = [tid for tid in started if plan["tasks"][tid]["status"] == "done"]
         running = [tid for tid in started if tid not in done]
         parts = []
@@ -154,8 +156,23 @@ def drift(plan, data):
             parts.append(f"{', '.join(running)} {'is' if len(running) == 1 else 'are'} in progress on the old "
                          f"{task['id']}")
         result["hint"] = (f"{' and '.join(parts)}: check each against this change, and drift each one it breaks, so "
-                          "it is redone at a new revision. dependent_checks in status lists them until then.")
+                          "it is redone at a new revision, or acknowledge each that holds with revise acknowledge and reason. "
+                          "dependent_checks in status lists them until then, and finalize waits for them.")
     return result, True
+
+
+def orphaned_requirements(plan, task, before):
+    """Warn about each other task that still lists a requirement this drift removed from the spec: its own
+    requirements change only through a drift of it."""
+    removed = set(before.get("requirements") or []) - set(plan["spec"].get("requirements") or [])
+    warnings = []
+    for other in plan["tasks"].values():
+        dropped = [text for text in other["requirements"] if text in removed]
+        if other["id"] != task["id"] and dropped:
+            warnings.append(f"{other['id']} still lists {len(dropped)} requirement(s) this drift removed from the "
+                            f"spec: {'; '.join(dropped)} Drift {other['id']} to change them, or restore them in the "
+                            "spec.")
+    return warnings
 
 
 def drift_commands(plan, data):

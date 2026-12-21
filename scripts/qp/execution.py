@@ -29,6 +29,11 @@ def prepare_edd(plan, data):
                     "commands": {"complete": claim_steps.claim_step(plan, task)["request"]}}, False
         require(not any(item["checked"] for item in task["checklist"]),
                 "Fix the eval baseline before recording completed work.")
+        # A baseline measured before a drift cannot speak for the changed requirement: the drift kept its digest.
+        require(not evidence.discarded_evidence(task, baseline),
+                "This baseline repeats the one a drift discarded, so it was measured before the change.",
+                field="baseline", hint="Measure the baseline again against the changed requirement and send what "
+                                       "you observed; a body identical to the discarded one is refused again.")
     except PlanError as exc:
         raise PlanError("invalid_evidence", str(exc), **exc.details) from exc
     task["eval_baseline"] = baseline

@@ -80,6 +80,12 @@ def finalize(plan, data):
     coordinator = plan.get("orchestration")
     if coordinator and not coordinator.get("implicit"):
         claims.require_coordinator(plan, data.get("coordinator"))
+    if open_checks := sorted(plan.get("dependent_checks", {})):
+        raise PlanError("dependent_checks_open", "Check every task in dependent_checks before final validation.",
+                        tasks=open_checks,
+                        commands={"revise": {"key": plan["key"], "acknowledge": open_checks, "reason": None}},
+                        hint="Check each listed task against the change. Drift each one it breaks; send "
+                             "commands.revise with the reason for those that still hold, listing only those.")
     evidence = evidence_mod.evidence_for("verify-only", data.get("evidence"))
     evidence_mod.current_evidence(plan, None, data, {"finalize": {"key": plan["key"], "evidence": finalize_evidence(plan),
                                                      **({"coordinator": coordinator["id"]} if coordinator

@@ -1,7 +1,6 @@
 """Round eight: the eighth review's findings (review-r8) and the eighth dogfood round, as expected failures.
 
-Each test drives the real CLI through a Lab and asserts the behavior the finding asks for. Every test is marked as an
-expected failure because the CLI does not behave this way yet.
+Each test drives the real CLI through a Lab and asserts the behavior the finding asks for.
 """
 import json
 import subprocess
@@ -63,7 +62,6 @@ class Base(unittest.TestCase):
 
 
 class P1(Base):
-    @unittest.expectedFailure
     def test_p1_revise_replace_tasks_keeps_a_claimed_tasks_drift_so_already_met_is_refused(self):
         self.ready(task("T-001", "TDD"), task("T-002"), gated=False)
         hold = self.claim(worker="w1")
@@ -78,7 +76,6 @@ class P1(Base):
 
 
 class P2Edd(Base):
-    @unittest.expectedFailure
     def test_p2_prepare_edd_refuses_a_baseline_identical_to_the_pre_drift_one(self):
         self.ready(task("T-001", "EDD"), task("T-009"), gated=False)
         hold = self.claim(worker="w1")
@@ -94,7 +91,6 @@ class P2Edd(Base):
 
 
 class P2ReviseAfterDone(Base):
-    @unittest.expectedFailure
     def test_p2_revise_changing_requirements_does_not_leave_a_done_task_silently_done(self):
         self.ready(task("T-001"), task("T-002"))
         self.assertTrue(self.complete(self.claim("T-001"), VERIFIED)["ok"])
@@ -118,7 +114,6 @@ class P2ReviseAfterDone(Base):
 
 
 class P2DependentChecks(Base):
-    @unittest.expectedFailure
     def test_p2_dependent_checks_can_be_acknowledged_and_finalize_waits_for_them(self):
         self.ready(task("T-001"), task("T-002", depends=["T-001"]))
         self.assertTrue(self.complete(self.claim("T-001"), VERIFIED)["ok"])
@@ -142,7 +137,6 @@ class P2DependentChecks(Base):
 
 
 class Minor(Base):
-    @unittest.expectedFailure
     def test_minor_digest_refuses_reordered_commands_and_paths_refuse_nul_and_agree_on_double_slash(self):
         self.ready(task("T-001"), task("T-002"), gated=False)
         hold = self.claim("T-001")
@@ -164,7 +158,6 @@ class Minor(Base):
 
 
 class Dogfood(Base):
-    @unittest.expectedFailure
     def test_revise_in_validation_recovers_through_drift_not_finalize(self):
         self.ready(task("T-001"))
         self.assertTrue(self.complete(self.claim("T-001"), VERIFIED)["ok"])
@@ -176,7 +169,6 @@ class Dogfood(Base):
         self.assertIn("drift", recovery, error)
         self.assertNotIn("finalize", recovery, error)
 
-    @unittest.expectedFailure
     def test_drift_dropping_a_requirement_another_task_lists_warns_naming_that_task(self):
         self.ready(task("T-001"), task("T-002"), gated=False)
         response = self.lab.raw("drift", **KEY, task_id="T-001", reason="Drop requirement", spec=NEW_SPEC,
@@ -186,7 +178,6 @@ class Dogfood(Base):
         notes = [str(text) for text in (*response.get("warnings", []), response.get("hint") or "")]
         self.assertTrue(any("T-002" in text for text in notes), response)
 
-    @unittest.expectedFailure
     def test_invalid_json_returns_a_hint_or_example_showing_a_valid_request(self):
         proc = subprocess.run([sys.executable, "-B", str(self.lab.cli), "progress", "--json", "{"],
                               cwd=self.lab.cwd, env=self.lab.env, text=True, capture_output=True, timeout=60)
@@ -201,7 +192,6 @@ class Dogfood(Base):
 
 
 class Coordinator(Base):
-    @unittest.expectedFailure
     def test_revise_adds_a_disjoint_task_while_one_task_is_claimed(self):
         self.ready(task("T-001"), gated=False)
         self.claim("T-001", worker="w1")
@@ -210,7 +200,6 @@ class Coordinator(Base):
         self.assertIn("T-003", self.plan()["tasks"])
         self.assertEqual(self.plan()["tasks"]["T-001"]["status"], "in_progress")
 
-    @unittest.expectedFailure
     def test_a_revise_validation_error_does_not_recover_through_another_tasks_complete(self):
         self.ready(task("T-001"))
         self.claim("T-001", worker="w1")

@@ -49,7 +49,11 @@ def main():
     except PlanError as exc:
         error = {"code": exc.code, "message": str(exc), **exc.details}
     except (ValueError, RecursionError) as exc:
-        error = {"code": "invalid_json", "message": str(exc)}
+        # The same request recovers once it parses, so the error shows a valid object and the catalog of fields.
+        error = {"code": "invalid_json", "message": str(exc),
+                 "hint": 'Send one JSON object, such as {"key": "my-plan"} or {} with no fields. Quote every key and '
+                         'string, and use no trailing comma. next_request lists each command\'s fields.',
+                 "next_request": {"command": "commands", "request": {}}}
     except OSError as exc:
         error = {"code": "storage_error", "message": str(exc), "help": STORAGE_HELP}
     print(json.dumps({"ok": False, "error": error}, ensure_ascii=False))

@@ -306,7 +306,9 @@ class Dependents(Base):
         result = self.through_gates(self.drift(task={"checklist": ["Verify v2"]}))
         hold = self.lab.send(result["next_request"]["command"], **Filler()("next", result["next_request"]["request"]))
         final = self.complete(hold, {**VERIFIED, "revision": 2})
-        self.assertEqual(final["next_action"], "finalize")
+        # Final validation waits for the listed dependent (review r8): the step is its acknowledgement.
+        self.assertEqual(final["next_action"], "check_dependents")
+        self.assertEqual(final["next_request"]["command"], "revise")
         self.assertEqual([entry["id"] for entry in final["dependent_checks"]], ["T-002"])
 
 

@@ -132,6 +132,10 @@ class StaleEvidence(GuidedState):
         error = self.refuse("stale_evidence", "complete", **{**Filler()("complete", template), "evidence": STALE})
         self.assertEqual(error["commands"]["complete"]["evidence"]["revision"], 2, error)
         done = self.send("complete", **Filler()("complete", error["commands"]["complete"]))
+        # Final validation waits for the done dependent's check (review r8): acknowledge it, then finalize.
+        self.assertEqual(done["next_action"], "check_dependents", done)
+        self.assertEqual(done["next_request"]["request"]["acknowledge"], ["T-002"], done)
+        done = self.send("revise", **KEY, acknowledge=["T-002"], reason="T-002 holds under the new format")
         self.assertEqual(done["next_action"], "finalize", done)
         # One drift so far: final evidence names requirement revision 2, whatever other writes did.
         self.assertEqual(done["next_request"]["request"]["evidence"]["revision"], 2, done)

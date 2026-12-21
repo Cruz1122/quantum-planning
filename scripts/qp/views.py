@@ -75,7 +75,9 @@ def plan_action(plan):
         ready = plan["spec"].get("requirements") and plan["spec"].get("acceptance") and not drift_state.unrevised(plan, "requirements")
         action = "approve_requirements" if ready else ("wait" if claimed else "propose_requirements")
     else:
-        action = {"tasks": "add_tasks", "validation": "finalize", "complete": "complete"}[phase]
+        # Final validation waits for every check a change left open: acknowledge or drift each one first.
+        action = "check_dependents" if phase == "validation" and plan.get("dependent_checks") else \
+            {"tasks": "add_tasks", "validation": "finalize", "complete": "complete"}[phase]
     return action, blocked
 
 

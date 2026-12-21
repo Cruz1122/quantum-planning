@@ -19,11 +19,20 @@ def task_revision(task):
     return (task.get("reopened") or task.get("revised") or {}).get("revision", 1)
 
 
-def evidence_digest(evidence):
-    """The SHA-256 of an evidence body without its revision, to recognise evidence a drift discarded."""
+def evidence_digest(evidence, *, canonical=True):
+    """The SHA-256 of an evidence body without its revision, to recognise evidence a drift discarded. The canonical
+    digest reads the commands list in a fixed order, so reordering the same results does not make them new."""
     body = {field: value for field, value in evidence.items() if field != "revision"} \
         if isinstance(evidence, dict) else evidence
+    if canonical and isinstance(body, dict) and isinstance(body.get("commands"), list):
+        body = {**body, "commands": sorted(body["commands"], key=lambda item: json.dumps(item, sort_keys=True))}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def discarded_evidence(task, evidence):
+    """Whether evidence repeats a body a drift discarded. Digests stored before the canonical one still match raw."""
+    digests = task.get("reopened", {}).get("discarded", [])
+    return evidence_digest(evidence) in digests or evidence_digest(evidence, canonical=False) in digests
 
 
 def evidence_template(task):
@@ -134,8 +143,9 @@ def current_evidence(plan, task, data, template):
     expects = bool(task and drift_state.drifted(task)) or (task is None and revision > 1)
     subject = "the task" if task else "the plan"
     # EDD evidence repeats its new baseline's fields and a rate, so an honest rerun can match the old body; its
-    # baseline was dropped at the drift and saved anew, which already ties it to the changed requirement.
-    if task and task["discipline"] != "EDD" and evidence_digest(sent) in task.get("reopened", {}).get("discarded", []):
+    # baseline was dropped at the drift, and prepare-edd refuses the discarded one, so the new baseline already ties
+    # it to the changed requirement.
+    if task and task["discipline"] != "EDD" and discarded_evidence(task, sent):
         raise PlanError("stale_evidence", "This evidence repeats the evidence a drift discarded, so it predates the "
                         "change.", revision=revision, commands=template,
                         hint=f"Verify {subject} again against the changed requirement, then send the template in "

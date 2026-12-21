@@ -82,14 +82,15 @@ def drifted(task):
     return "reopened" in task or "revised" in task
 
 
-def mark_drift(task, reason, was_done, discarded):
+def mark_drift(task, reason, was_done, discarded, baseline=None):
     """Raise the task's revision. A task done before, or already reopened, reads as reopened and keeps a digest of
-    each evidence body a drift discarded; any other reads as revised and must record a red run."""
+    each evidence body and EDD baseline a drift discarded; any other reads as revised and must record a red run."""
     revision = evidence.task_revision(task) + 1
     if was_done or "reopened" in task:
         digests = list(task.get("reopened", {}).get("discarded", []))
-        if discarded is not None:
-            digests.append(evidence.evidence_digest(discarded))
+        for body in (discarded, baseline):
+            if body is not None:
+                digests.append(evidence.evidence_digest(body))
         task.pop("revised", None)
         task["reopened"] = {"revision": revision, "reason": reason, **({"discarded": digests} if digests else {})}
     else:
@@ -97,8 +98,8 @@ def mark_drift(task, reason, was_done, discarded):
 
 
 def record_dependent_checks(plan, task, dependents):
-    """Keep the done and running dependents of a drifted task until each is drifted itself; return those of this
-    drift. A drifted task is redone, so it no longer needs a check of its own."""
+    """Keep the done and running dependents of a drifted task until each is drifted or acknowledged; return those of
+    this drift. A drifted task is redone, so it no longer needs a check of its own."""
     checks = plan.setdefault("dependent_checks", {})
     checks.pop(task["id"], None)
     started = [tid for tid in dependents if plan["tasks"][tid]["status"] in {"done", "in_progress"}]
@@ -109,14 +110,30 @@ def record_dependent_checks(plan, task, dependents):
     return started
 
 
+def record_revised_checks(plan):
+    """List every done task for a check after a revise changed approved requirements. Such a check names the task
+    itself as its source: the change came from the spec, not from another task's drift."""
+    checks = plan.setdefault("dependent_checks", {})
+    for task in plan["tasks"].values():
+        if task["status"] == "done":
+            checks[task["id"]] = sorted(set(checks.get(task["id"], [])) | {task["id"]})
+    if not checks:
+        plan.pop("dependent_checks")
+
+
 def dependent_checks(plan):
-    """The dependents still to check against a drift, for every plan result while any remain."""
+    """The tasks still to check against a change, for every plan result while any remain."""
     checks = []
     for tid, sources in sorted(plan.get("dependent_checks", {}).items()):
         status = plan["tasks"][tid]["status"]
+        state = "done" if status == "done" else "started"
+        drifts = [source for source in sources if source != tid]
+        causes = ([f"{', '.join(drifts)} drifted"] if drifts else []) + \
+                 (["revise changed the approved requirements"] if tid in sources else [])
         checks.append({"id": tid, "status": status, "drifted": sources,
-                       "check": f"{tid} was {'done' if status == 'done' else 'started'} before {', '.join(sources)} "
-                                f"drifted. Check it against that change; drift {tid} if the change breaks it."})
+                       "check": f"{tid} was {state} before {' and '.join(causes)}. Check it against that change: "
+                                f"drift {tid} if the change breaks it, or send revise with acknowledge [{tid}] and "
+                                "reason once it holds."})
     return checks
 
 

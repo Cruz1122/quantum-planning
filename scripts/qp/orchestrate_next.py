@@ -71,6 +71,8 @@ def next_request(plan, action):
     if action == "revise_spec":
         # A drift sent without its change gets the change through drift again.
         return {"command": "drift", "request": drift.drift_template(plan, plan["tasks"][drift_state.unrevised(plan, "change")[0]])}
+    if action == "check_dependents":
+        return request("revise", acknowledge=sorted(plan["dependent_checks"]), reason=None)
     if action == "finalize":
         return request("finalize", evidence=gates.finalize_evidence(plan), **claim_owner)
     if action in {"reconcile_takeover", "recover_overdue", "reconcile_launch", "track_launch", "reconcile_phase",

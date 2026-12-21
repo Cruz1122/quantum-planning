@@ -9,12 +9,13 @@ def project_path(value, name="write path"):
     sent = types.string(value, name, single_line=True)
     value = sent.rstrip("/") or sent
     while value.startswith("./"):
-        value = value[2:].lstrip("/") or "."
+        # Only the ./ prefix is spelling: a slash after it stays, so .//a is refused like a//b.
+        value = value[2:] or "."
     path = PurePosixPath(value)
     require(not path.is_absolute() and ".." not in path.parts and value == path.as_posix()
-            and not any(ch in value for ch in "*?[\\]"),
+            and not any(ch in value for ch in "*?[\\]\x00"),
             f"Each {name} must be a normalized path relative to the project, without glob patterns.", field=name,
-            value=sent, hint="Write it as a/b.py or a/dir: relative, without .., //, \\ or glob characters.")
+            value=sent, hint="Write it as a/b.py or a/dir: relative, without .., //, \\, NUL or glob characters.")
     return value
 
 

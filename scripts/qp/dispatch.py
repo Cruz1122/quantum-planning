@@ -1,4 +1,6 @@
+import copy
 import json
+import re
 from pathlib import Path
 
 import plan_launch as launches
@@ -51,6 +53,30 @@ def scope_launch(command, data):
 
 
 
+FIELD_STEP = re.compile(r"([^.\[\]]+)|\[([0-9]+)\]")
+
+
+def nulled(data, field):
+    """A copy of the request with the value at the dotted field path, such as tasks[0].context.route[0].path, set to
+    null for the caller to fill; None when the path does not name a sent value."""
+    if not isinstance(field, str) or not field:
+        return None
+    steps = [int(index) if index else name for name, index in FIELD_STEP.findall(field)]
+    corrected = copy.deepcopy(data)
+    holder = corrected
+    for step in steps[:-1]:
+        try:
+            holder = holder[step]
+        except (KeyError, IndexError, TypeError):
+            return None
+    try:
+        holder[steps[-1]]
+    except (KeyError, IndexError, TypeError):
+        return None
+    holder[steps[-1]] = None
+    return corrected
+
+
 def recovery(command, data, store, exc):
     """What an error names when its operation named nothing: the plan's next step, or stop when nothing can be sent.
 
@@ -65,6 +91,12 @@ def recovery(command, data, store, exc):
     try:
         with store.selected(key, backend=backend) as (_, plan, storage):
             cli.upgrade(plan, store.key)
+            if command == "revise" and exc.code == "invalid_request" \
+                    and (corrected := nulled(data, exc.details.get("field"))) is not None:
+                # A malformed revise recovers through itself, never through another claim's step.
+                return cli.bind_storage({"next_request": {"command": "revise", "request": corrected},
+                                         "hint": "next_request is this revise with the refused value set to null: "
+                                                 "fill it as the error says and send it."}, storage)
             if (steps := worker_steps(command, data, plan)) is not None:
                 return cli.bind_storage({"commands": steps}, storage)
             status = orchestrate.execution_status(plan)

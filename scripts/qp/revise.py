@@ -8,11 +8,44 @@ from qp import drift
 from qp import drift_state
 from qp import ears
 from qp import gates
+from qp import paths
 from qp import signals
 from qp import types
 from qp import views
 
 PATCH_ONLY = {"key", "storage", "patch_tasks", "reason", "expected_revision"}
+ACKNOWLEDGE_ONLY = {"key", "storage", "acknowledge", "reason", "expected_revision"}
+TASKS_ONLY = {"key", "storage", "tasks", "reason", "expected_revision"}
+
+
+def disjoint_addition(plan, data, values):
+    """Whether a revise only adds tasks whose files are disjoint from every running claim, which no claim can see:
+    such a revise may run while claims do. Any other change, or a task without files, still waits for them."""
+    running = [task for task in plan["tasks"].values() if task["status"] == "in_progress"]
+    return bool(values) and data.keys() <= TASKS_ONLY and all(
+        paths.disjoint(build.parse_task(entry, f"tasks[{index}]"), task)
+        for index, entry in enumerate(values) for task in running)
+
+
+def acknowledge(plan, data):
+    """Clear the dependent checks the caller confirmed. A check is a judgement, so it names its reason; it changes no
+    task, claim or phase, so it skips those gates."""
+    require(data.keys() <= ACKNOWLEDGE_ONLY, "Send acknowledge alone, with reason.", field="acknowledge",
+            fields=sorted(data.keys() - ACKNOWLEDGE_ONLY))
+    reason = types.string(data.get("reason"), "reason")
+    open_checks = plan.get("dependent_checks", {})
+    ids = [types.string(item, f"acknowledge[{index}]", pattern=build.TASK_ID)
+           for index, item in enumerate(types.items(data["acknowledge"], "acknowledge"))]
+    require(ids, "List at least one task ID from dependent_checks.", field="acknowledge", open=sorted(open_checks))
+    unknown = sorted(set(ids) - open_checks.keys())
+    require(not unknown, "Acknowledge only tasks listed in dependent_checks.", "not_found", field="acknowledge",
+            unknown=unknown, open=sorted(open_checks))
+    for task_id in ids:
+        open_checks.pop(task_id, None)
+    if not open_checks:
+        plan.pop("dependent_checks", None)
+    build.audit(plan, "revise", f"Acknowledged {', '.join(sorted(set(ids)))}: {reason}")
+    return views.progress_result(plan), True
 
 
 def task_patches(plan, value):
@@ -41,6 +74,8 @@ def apply_patches(plan, value):
 
 def revise(plan, data):
     require(plan["phase"] != "complete", "A completed plan is read-only.", "wrong_phase")
+    if "acknowledge" in data:
+        return acknowledge(plan, data)
     reason = types.string(data.get("reason", "Updated plan"), "reason")
     if "patch_tasks" in data and data.keys() <= PATCH_ONLY:
         # Context and verify hints never change claims, phases, or dependencies, so they skip those gates.
@@ -60,15 +95,19 @@ def revise(plan, data):
         task_patches(plan, data["patch_tasks"])
     tid = data.get("task_id")
     if plan["phase"] == "validation":
-        require(values and data.get("reason"), "Add corrective tasks and the observed validation failure.", "wrong_phase")
+        if not (values and data.get("reason")):
+            raise validation_refusal(plan, data)
         plan["phase"] = "ready"
     require(patch or values or updates or tid or promote_for or data.get("patch_tasks"),
             "Provide a spec or task revision.")
     scoped_repair = (tid and not (patch or values or promote_for)
                      and claims.get_task(plan, data)["status"] == "blocked" and tid not in plan["drifts"]
                      and all(types.obj(entry, "replacement task").get("id") == tid for entry in updates))
-    if not scoped_repair and any(t["status"] == "in_progress" for t in plan["tasks"].values()):
-        raise drift.to_drift(plan, data, "Release or finish claimed work before revising the whole plan.", "busy")
+    if not (scoped_repair or disjoint_addition(plan, data, values)) \
+            and any(t["status"] == "in_progress" for t in plan["tasks"].values()):
+        raise drift.to_drift(plan, data, "Release or finish claimed work before revising the whole plan. Only new "
+                                         "tasks whose files are disjoint from every running claim may be added "
+                                         "while one runs: send tasks alone with reason.", "busy")
     if promote_for:
         if plan["strategy"] != "ODD":
             raise drift.to_drift(plan, data, "Explicit promotion applies to ODD plans. A hard change of a task goes "
@@ -83,6 +122,8 @@ def revise(plan, data):
         if changed & set(drift.REQUIREMENTS_VIEW) and plan["phase"] != "requirements":
             plan["spec"].pop("design", None)
             plan["phase"] = "requirements"
+            # Done work verified the requirements this revision replaced, so each done task waits for a check.
+            drift_state.record_revised_checks(plan)
         if "design" in patch:
             require(plan["phase"] in {"design", "tasks", "ready"},
                     "Approve requirements before proposing a design.", "wrong_phase")
@@ -126,7 +167,9 @@ def revise(plan, data):
         for entry in updates:
             task_id = entry["id"]
             old = plan["tasks"][task_id]
-            for field in (*launches.HISTORY, "reopened"):
+            # A drift's marker is the task's history: dropping it would let the upgrade read a drift of a claimed,
+            # never-done task as reopened, which accepts already_met.
+            for field in (*launches.HISTORY, "reopened", "revised"):
                 if field in old:
                     updated[task_id][field] = old[field]
             if "eval_baseline" in old:
@@ -144,6 +187,24 @@ def revise(plan, data):
     apply_patches(plan, data.get("patch_tasks", []))
     build.audit(plan, "revise", reason)
     return {**views.progress_result(plan), **views.pending_warnings(plan)}, True
+
+
+def validation_refusal(plan, data):
+    """A revise in validation without corrective tasks. Failed acceptance is fixed by a drift of the task whose
+    requirement changed, or by corrective tasks: never by finalize, which would close the plan on the failure."""
+    named = data.get("task_id")
+    task = plan["tasks"].get(named) if isinstance(named, str) else None
+    if task:
+        drift_request = drift.drift_template(plan, task)
+    else:
+        drift_request = {"key": plan["key"], "task_id": None, "reason": data.get("reason"),
+                         "spec": data.get("spec") or {"requirements": None, "acceptance": None}}
+    sent = {field: data[field] for field in ("spec", "replace_tasks", "patch_tasks", "hard") if field in data}
+    return PlanError("wrong_phase", "Add corrective tasks and the observed validation failure.", commands={
+        "drift": drift_request,
+        "revise": {"key": plan["key"], **sent, "tasks": data.get("tasks") or None, "reason": data.get("reason")}},
+        hint="Acceptance failed: send commands.drift for the task whose requirement changed, filling task_id, or "
+             "commands.revise with corrective tasks. Do not finalize a plan whose acceptance failed.")
 
 
 def unchanged_requirements(plan, patch):

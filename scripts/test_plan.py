@@ -72,6 +72,7 @@ GUIDED = {
     "converge": {"converge"}, "escalate": {"revise"}, "approve_requirements": {"approve"},
     "approve_design": {"approve"}, "approve_drift": {"approve"}, "propose_requirements": {"revise"},
     "propose_design": {"revise"}, "add_tasks": {"revise"}, "revise_blocked": {"revise"}, "revise_spec": {"drift"},
+    "check_dependents": {"revise"},
     "dispatch": {"next", "orchestrate"}, "finalize": {"finalize"}, "wait": None, "complete": None,
     "reconcile_takeover": {"orchestrate"}, "recover_overdue": {"orchestrate"}, "reconcile_launch": {"orchestrate", "next"},
     "track_launch": {"orchestrate"}, "reconcile_phase": {"complete", "prepare-edd", "orchestrate"},
