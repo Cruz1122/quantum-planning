@@ -1,0 +1,44 @@
+{
+  "name": "quantum-planning",
+  "version": "1.0.1",
+  "description": "Agent skill for SDD/ODD planning, TDD/EDD task routing, evidence-backed execution and tiered delegation.",
+  "license": "MIT",
+  "author": "Cruz1122",
+  "homepage": "https://github.com/Cruz1122/quantum-planning#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Cruz1122/quantum-planning.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Cruz1122/quantum-planning/issues"
+  },
+  "keywords": [
+    "agent-skills",
+    "claude-skills",
+    "codex-skills",
+    "ai-agents",
+    "planning",
+    "sdd",
+    "odd",
+    "tdd",
+    "edd",
+    "ears",
+    "delegation",
+    "coding-agents"
+  ],
+  "files": [
+    "SKILL.md",
+    "README.md",
+    "LICENSE",
+    "references",
+    "schema",
+    "scripts/plan.py",
+    "scripts/qp"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

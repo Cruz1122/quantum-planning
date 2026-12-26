@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quantum-planning"
+version = "1.0.1"
+description = "SDD/ODD planning with TDD/EDD task routing, evidence-backed execution and tiered delegation for coding agents."
+readme = "README.md"
+requires-python = ">=3.10"
+keywords = [
+  "agent-skills",
+  "planning",
+  "sdd",
+  "odd",
+  "tdd",
+  "edd",
+  "ears",
+  "ai-agents",
+  "coding-agents",
+  "delegation",
+]
+classifiers = [
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/Cruz1122/quantum-planning"
+Repository = "https://github.com/Cruz1122/quantum-planning"
+Issues = "https://github.com/Cruz1122/quantum-planning/issues"
+Changelog = "https://github.com/Cruz1122/quantum-planning/releases"
+
+[project.scripts]
+quantum-planning = "plan:main"
+
+[tool.setuptools]
+package-dir = {"" = "scripts"}
+py-modules = ["plan"]
+
+[tool.setuptools.packages.find]
+where = ["scripts"]
+include = ["qp*"]

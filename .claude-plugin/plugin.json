@@ -1,0 +1,25 @@
+{
+  "name": "quantum-planning",
+  "displayName": "Quantum Planning",
+  "version": "1.0.1",
+  "description": "Plan implementation with SDD or ODD, route TDD/EDD tasks, and resume evidence-backed execution from a JSON state CLI.",
+  "author": {
+    "name": "Cruz1122",
+    "url": "https://github.com/Cruz1122"
+  },
+  "homepage": "https://github.com/Cruz1122/quantum-planning#readme",
+  "repository": "https://github.com/Cruz1122/quantum-planning",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "planning",
+    "sdd",
+    "odd",
+    "tdd",
+    "edd",
+    "ears",
+    "delegation",
+    "coding-agents"
+  ],
+  "icon": "./.claude-plugin/icon.png"
+}
